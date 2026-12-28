@@ -1,0 +1,133 @@
+/** Progress of one lesson: `test` returns how much was done this frame, in seconds of doing it. */
+const LESSONS = [
+  {
+    title: 'Steer', action: 'turn', text: 'Bank left, then bank right.', parts: 2,
+    track(l, dt, view, input) {
+      const steer = Math.abs(input.steerX) > 0.02 ? input.steerX : view.steerX;
+      if (steer < -0.35) l.a += dt;
+      if (steer > 0.35) l.b += dt;
+      return (Math.min(1, l.a / 0.7) + Math.min(1, l.b / 0.7)) / 2;
+    },
+  },
+  {
+    title: 'Dive for speed', action: 'noseDown', text: 'Tip your nose down. Falling is your engine.',
+    track(l, dt, view) {
+      if (view.pitch < -0.12) l.a = Math.max(l.a, view.speed);
+      l.from ||= Math.min(view.speed, 36);
+      return (l.a - l.from) / (46 - l.from);
+    },
+  },
+  {
+    title: 'Pull up', action: 'noseUp', text: 'Lift your nose and trade that speed for height.',
+    track(l, dt, view, input) {
+      if (view.pitch > 0.08 && view.vel.y > 0 && (input.steerY > 0.15 || view.steerY > 0.15 || l.a > 0)) l.a += view.vel.y * dt;
+      return l.a / 9;
+    },
+  },
+  {
+    title: 'Boost', action: 'boost', text: 'Hold for a burst of speed. Rings and near misses refill it.',
+    track(l, dt, view) { if (view.boosting) l.a += dt; return l.a / 0.7; },
+  },
+  {
+    title: 'Tuck', action: 'tuck', text: 'Hold to fold your wings: narrower and faster, but harder to turn.',
+    track(l, dt, view) { if (view.tuck > 0.55) l.a += dt; return l.a / 0.9; },
+  },
+  {
+    title: 'Fly the rings', text: 'Go through two rings. An orange arrow shows the way when the next one is out of sight.',
+    track(l) { return l.rings / 2; },
+  },
+  {
+    title: 'Start again from a checkpoint', action: 'respawn', text: 'Crashed or lost? Go back to your last checkpoint at any time. Try it now.',
+    track(l) { return l.respawns; },
+  },
+];
+/** With inverted controls the opposite push lifts the nose. */
+const SWAP = { noseDown: 'noseUp', noseUp: 'noseDown' };
+const DONE_PAUSE = 0.9;
+const OUTRO = 6;
+
+/**
+ * The first flight. One prompt at a time, and each moves on only when the player has really done it.
+ * It can be skipped from the pause menu.
+ */
+export class Tutorial {
+  static #active = null;
+
+  constructor({ bus, ui }) {
+    Tutorial.#active?.dispose();
+    Tutorial.#active = this;
+    this.bus = bus;
+    this.ui = ui;
+    this.index = 0;
+    this.wait = 0;
+    this.finished = false;
+    this.offs = [
+      bus.on('run:ring', () => { if (this.lesson) this.lesson.rings++; }),
+      // Respawning by hand and after a crash both arrive as run:respawn; only the player's own press counts.
+      bus.on('input:respawn', () => { if (this.lesson && !this.wait) this.lesson.respawns = 1; }),
+      bus.on('tutorial:skip', () => this.finish()),
+      bus.on('run:finish', () => this.finish()),
+      ...['cmd:menu', 'cmd:play', 'cmd:next', 'cmd:tutorial'].map((e) => bus.on(e, () => this.dispose())),
+    ];
+    ui.tutorialActive = true;
+    this.#begin();
+  }
+
+  get step() { return this.index; }
+  static get steps() { return LESSONS.length; }
+
+  #begin() {
+    this.lesson = { a: 0, b: 0, from: 0, rings: 0, respawns: 0 };
+    const { title, text, action: plain } = LESSONS[this.index];
+    const action = this.ui.save.settings.invertY ? SWAP[plain] ?? plain : plain;
+    this.ui.showPrompt({ title, text, action, step: this.index + 1, steps: LESSONS.length });
+  }
+
+  update(dt, view, input) {
+    if (this.finished) {
+      if (this.wait > 0 && (this.wait -= dt) <= 0) this.ui.hidePrompt();
+      return;
+    }
+    if (this.wait > 0) {
+      if ((this.wait -= dt) > 0) return;
+      this.wait = 0;
+      this.index++;
+      if (this.index >= LESSONS.length) this.#outro(); else this.#begin();
+      return;
+    }
+    if (this.ui.runState === 'countdown') return;
+    const done = LESSONS[this.index].track(this.lesson, dt, view, input) ?? 0;
+    this.ui.setPromptProgress(Math.max(0, Math.min(1, done)));
+    if (done >= 1) {
+      this.wait = DONE_PAUSE;
+      this.ui.completePrompt();
+      this.bus.emit('ui:sound', { name: 'step', value: this.index / (LESSONS.length - 1) });
+    }
+  }
+
+  #outro() {
+    this.finish();
+    this.ui.showPrompt({ title: "You're ready", text: 'Follow the rings to the finish, or pause to choose a course.', action: 'pause' });
+    this.wait = OUTRO;
+  }
+
+  /** Marks the tutorial as done, whether it was completed or skipped. */
+  finish() {
+    if (this.finished) return;
+    this.finished = true;
+    this.ui.save.tutorialDone = true;
+    this.ui.tutorialActive = false;
+    this.ui.hidePrompt();
+    this.bus.emit('tutorial:done');
+  }
+
+  dispose() {
+    for (const off of this.offs) off();
+    this.offs.length = 0;
+    this.ui.tutorialActive = false;
+    this.ui.hidePrompt();
+    this.finished = true;
+    this.wait = 0;
+    if (Tutorial.#active === this) Tutorial.#active = null;
+  }
+}

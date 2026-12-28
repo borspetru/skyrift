@@ -1,0 +1,52 @@
+<!doctype html><meta charset="utf-8"><title>asset check</title><canvas width="640" height="360"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { AssetManager } from '../src/assets/AssetManager.js';
+const renderer = new THREE.WebGLRenderer({ canvas: document.querySelector('canvas') });
+const assets = window.assets = new AssetManager({ renderer });
+const mem = () => ({ ...renderer.info.memory, mb: +(assets.stats.gpuBytes / 1048576).toFixed(2) });
+
+/** Loads everything a course may use, draws every material once, then unloads it all. */
+window.checkCourse = async (course, background) => {
+  const m = await assets.manifest(); const before = mem();
+  const ids = ['pilot', ...['models', 'textures', 'hdris'].flatMap((k) => Object.keys(m[k]).filter((id) => m[k][id].courses?.includes(course)))];
+  const files = new Set(ids.flatMap((id) => { const d = m.models[id] ?? m.textures[id] ?? m.hdris[id]; return d.background ? [d.file, d.background[background]] : d.files; }));
+  const download = [...files].reduce((s, f) => s + m.sizes[f], 0) / 1048576;
+  let longest = 0, last = performance.now(), run = true; const tick = () => { const n = performance.now(); longest = Math.max(longest, n - last); last = n; if (run) requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+  const progress = []; const t0 = performance.now(); await assets.load(ids, (p) => progress.push(p), { background }); const ms = performance.now() - t0; run = false;
+  const t1 = performance.now(); await assets.load(ids); const cachedMs = performance.now() - t1;
+  const scene = new THREE.Scene(); const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 500); cam.position.z = 60; scene.add(new THREE.DirectionalLight());
+  const bad = [];
+  for (const id of ids) {
+    if (!m.models[id] || m.models[id].rigged) continue; const a = assets.model(id);
+    for (const l of a.lods) { if (!l.parts.length) bad.push(`${id}: empty lod`); for (const p of l.parts) { const h = new THREE.Mesh(p.geometry, p.material); h.frustumCulled = false; scene.add(h); if (p.geometry.attributes.normal.array.some(Number.isNaN)) bad.push(`${id}: NaN normal`); } }
+  }
+  const pilot = assets.gltf('pilot').scene; scene.add(pilot); renderer.render(scene, cam);
+  const loaded = mem(); scene.traverse((o) => o.skeleton?.dispose()); scene.clear(); assets.unload(ids); renderer.renderLists.dispose();
+  return { course, ids: ids.length, downloadMB: +download.toFixed(1), loadMs: Math.round(ms), cachedMs: +cachedMs.toFixed(1), longestFrameMs: Math.round(longest), monotonic: progress.every((p, i) => !i || p >= progress[i - 1]) && progress.at(-1) === 1, before, loaded, after: mem(), bad };
+};
+window.checkErrors = async () => {
+  const out = []; const real = window.fetch; const a = new AssetManager({ renderer });
+  await a.load(['no-such-asset']).catch((e) => out.push(e.message));
+  let n = 0; window.fetch = (u, o) => (String(u).includes('barrel-red.') && n++ < 2 ? Promise.reject(new TypeError('network down')) : real(u, o));
+  await a.load(['barrel-red']).then(() => out.push(`recovered after ${n} tries`), (e) => out.push('NOT recovered: ' + e.message)); a.unload(['barrel-red']);
+  window.fetch = (u, o) => (String(u).includes('barrel-red.glb') ? Promise.resolve(new Response('', { status: 404 })) : real(u, o));
+  await a.load(['barrel-red', 'barrel-blue']).catch((e) => out.push(e.message)); out.push(`other asset kept: ${a.isLoaded('barrel-blue')}`);
+  window.fetch = real; await a.load(['barrel-red']).then(() => out.push('second try works')); a.dispose(); out.push(`left after dispose: ${a.stats.gpuBytes}`);
+  try { a.model('barrel-red'); } catch (e) { out.push(e.message); }
+  return out;
+};
+/** Draws a textured quad before and after a forced context loss; the picture must come back. */
+window.checkContextLoss = async () => {
+  await assets.load(['red-strata', 'tree-slender', 'sky-red-canyon']); const gl = renderer.getContext(), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100); cam.position.set(0, 4, 14); scene.background = assets.background('sky-red-canyon').texture;
+  const q = new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.MeshBasicMaterial({ map: assets.textureSet('red-strata').map })); q.position.set(-4, 4, 0); scene.add(q, new THREE.HemisphereLight(0xffffff, 0xffffff, 3));
+  for (const p of assets.model('tree-slender').lods[0].parts) { const h = new THREE.Mesh(p.geometry, p.material); h.position.x = 4; scene.add(h); }
+  const shot = () => { renderer.render(scene, cam); const b = new Uint8Array(640 * 360 * 4); gl.readPixels(0, 0, 640, 360, gl.RGBA, gl.UNSIGNED_BYTE, b); return b; };
+  const diff = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return +(d / a.length).toFixed(2); };
+  const before = shot(), ext = gl.getExtension('WEBGL_lose_context'); ext.loseContext(); await wait(300); ext.restoreContext(); await wait(300);
+  const first = shot(); await wait(2500); const after = shot(); let sum = 0; for (const v of before) sum += v;
+  assets.unload(['red-strata', 'tree-slender', 'sky-red-canyon']); return { meanBrightness: +(sum / before.length).toFixed(1), changeRightAfter: diff(before, first), changeOnceReloaded: diff(before, after), leftMB: assets.stats.gpuBytes };
+};
+window.ready = true;
+</script>

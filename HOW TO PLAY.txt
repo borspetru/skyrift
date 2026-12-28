@@ -1,0 +1,87 @@
+SKYRIFT - HOW TO PLAY
+=====================
+
+STARTING
+  Double-click play.bat. The game opens in its own Chrome or Edge window.
+  A small black window also opens. Leave it open while you play. It closes by
+  itself when you close the game.
+  To stop, choose "Quit game" on the title screen or close the game window.
+  Your medals, times and settings are kept in the save-data folder. Do not
+  delete it unless you want to start over.
+  You need Node.js 20 or newer (https://nodejs.org, "LTS" version) and
+  Chrome or Edge. play.bat tells you if Node.js is missing.
+  Turn your controller on before or during the game; both work.
+
+
+THE IDEA
+  You have no engine. Dive to gain speed, pull up to turn that speed into
+  height. Fly too slowly and you stall: lower your nose to recover.
+  Flying close to things without touching them refills your boost.
+
+
+CONTROLS
+                          Xbox controller         Keyboard and mouse
+  Steer                   Left stick              Mouse, or WASD / arrows
+  Look around             Right stick             Hold the mouse wheel and move
+  Boost                   RT                      Space
+  Tuck (faster, narrower) LT                      Shift
+  Change camera           Y                       V
+  Back to checkpoint      X                       X
+  Restart the course      View                    R
+  Pause                   Menu                    Esc
+
+  Menus: stick or D-pad to move, A to choose, B to go back.
+  Pulling the stick back lifts your nose. If that feels wrong, turn on
+  "Invert up and down" in Settings > Controls.
+
+
+MODES
+  Time Attack   Fly through every ring, in order, as fast as you can.
+                A see-through ghost shows your best run.
+  Score Attack  Rings, near misses and low flying earn points. Keep them
+                coming to build a combo of up to 10x. Crashing or missing a
+                ring resets the combo.
+  Practice      No medals. You bounce off things instead of crashing.
+
+  In the first two modes, a crash puts you back at the last checkpoint in under a
+  second. The clock keeps running.
+
+
+COURSES AND MEDALS
+  Any medal on a course opens the next one. Medals also open suits and
+  trails; the Customise screen shows what each one needs.
+
+                    TIME                      SCORE
+                    Gold   Silver  Bronze     Gold    Silver  Bronze
+  1 Cloud Gardens   1:00   1:20    2:30       24000   15500   3000
+  2 Red Canyon      1:06   1:26    2:50       22500   14500   3500
+  3 Neon City       1:06   1:32    2:48       26500   17000   5500
+  4 Frost Caverns   0:57   1:25    3:00       33000   21500   5000
+  5 Storm Spire     1:39   1:57    3:28       27500   21500   4500
+
+  Every course has one risky shortcut. The way in is marked by a ring that
+  looks different from the others.
+
+
+TIPS
+  - Fly wide of corners early. Turning hard costs speed.
+  - Tuck in a straight dive, then open up before you need to turn.
+  - Save boost for climbs and long straights.
+  - In Red Canyon, rising dust shows warm air that lifts you.
+  - In Frost Caverns, a glowing circle on the floor shows where an icicle
+    will land.
+  - In Storm Spire, red flags show which way the side wind blows.
+
+
+IF SOMETHING IS WRONG
+  Choppy?            Close other programs, especially browser tabs. Then try
+                     Settings > Graphics > Quality preset: Medium.
+  Not full screen?   Use Settings > Graphics > Full screen, or press F11.
+  No controller?     Press any button on it while the game window is in front.
+  Shaking or blur    Settings > Accessibility turns both down or off.
+  uncomfortable?
+  Still choppy, and  Windows Settings > System > Display > Graphics settings:
+  you have two       add Chrome and set it to High performance.
+  graphics chips?
+  Stopped working?   Close both windows and double-click play.bat again.
+                     Your medals and times are kept.

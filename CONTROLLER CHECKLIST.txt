@@ -1,0 +1,37 @@
+XBOX ONE CONTROLLER CHECKLIST (about 5 minutes)
+===============================================
+
+The game was tested with a simulated controller only. These are the things
+that only a real one can show. Tell Claude about anything that isn't right.
+
+CONNECTING
+  [ ] Start the game with the controller already on. Pressing A works on the
+      title screen, and the hints show Xbox buttons.
+  [ ] Touch the mouse or keyboard: the hints change. Touch the controller:
+      they change back.
+  [ ] While flying, switch the controller off or pull the cable: the game
+      pauses. Reconnect it and press a button: you can carry on.
+  [ ] If you use Bluetooth, try that last step over Bluetooth too.
+
+FLYING
+  [ ] Let go of the left stick: you fly straight, with no slow drift.
+  [ ] Small stick movements give gentle turns; full movement turns hard.
+  [ ] RT boosts and LT tucks. A half-pressed LT tucks halfway.
+  [ ] The right stick looks around, and the view swings back when released.
+  [ ] Y changes camera, X goes back to a checkpoint, View restarts,
+      Menu pauses.
+
+RUMBLE
+  [ ] Light buzz on boost, short tap on a near miss, strong thump on a crash.
+  [ ] Not too strong or too weak (Settings > Controls > Controller rumble).
+  [ ] It stops when you pause.
+
+MENUS
+  [ ] The stick and the D-pad both move the highlight one step at a time.
+  [ ] B always goes back one screen.
+  [ ] Full screen can be switched on with the controller. If the browser
+      refuses, use F11 on the keyboard.
+
+SOUND (nobody has listened to it yet)
+  [ ] Wind gets louder with speed without drowning out the music.
+  [ ] Rings, boosts, near misses and crashes are easy to tell apart.

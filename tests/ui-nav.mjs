@@ -1,0 +1,354 @@
+// Drives the menus, tutorial and HUD: node tests/ui-nav.mjs
+import { launch, openPage } from '../tools/browser.mjs';
+
+const browser = await launch({ width: 1920, height: 1080 });
+let failed = 0;
+const check = (ok, text) => { if (!ok) failed++; console.log(ok ? 'ok  ' : 'FAIL', text); };
+const url = (q) => `http://localhost:5173/tests/ui.html?${q}`;
+try {
+  const page = await openPage(browser);
+  const open = async (q) => {
+    for (let attempt = 0; ; attempt++) {
+      await page.goto(url(q), { waitUntil: 'load' });
+      try { await page.waitForFunction('window.testReady', { timeout: 8000 }); break; } catch (err) {
+        // Other people may be saving files that this page imports.
+        console.log('     page did not start', page.problems.splice(0));
+        if (attempt === 2) throw err;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  };
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // 1. Focus graph: from the default focus everything can be reached, and from everything the way back exists.
+  for (const [w, h] of process.argv.includes('--quick') ? [] : [[1920, 1080], [1280, 720], [3440, 1440]]) {
+    await page.setViewport({ width: w, height: h });
+    for (const q of ['title', 'welcome', 'quit', 'closed', 'courses', 'customise', 'settings', 'howto', 'credits', 'pause', 'results', 'fail', 'last', 'practice', 'error'].flatMap((s) => (s === 'courses' ? ['screen=courses', 'screen=courses&medals=0'] : [`screen=${s}`]))) {
+      await open(q);
+      const res = await page.evaluate(() => {
+        const { ui, bus } = window.test, nav = ui.nav, dirs = ['up', 'down', 'left', 'right'];
+        const tabs = ui.current === 'settings' ? ['tab:graphics', 'tab:controls', 'tab:audio', 'tab:accessibility'] : [null];
+        const out = [];
+        for (const tab of tabs) {
+          if (tab) nav.focus(nav.byKey(tab));
+          const keys = nav.all().map((e) => e.dataset.focus), start = tab ?? nav.el.dataset.focus;
+          const edges = {};
+          for (const k of keys) {
+            edges[k] = new Set();
+            for (const d of dirs) {
+              if (tab) nav.focus(nav.byKey(tab));
+              nav.focus(nav.byKey(k));
+              const before = JSON.stringify(ui.save.settings);
+              bus.emit('ui:nav', { dir: d });
+              edges[k].add(nav.el.dataset.focus);
+              if (before !== JSON.stringify(ui.save.settings)) ui.save.resetSettings();
+            }
+          }
+          const reach = (from, next) => { const seen = new Set([from]), todo = [from]; while (todo.length) for (const n of next(todo.pop())) if (keys.includes(n) && !seen.has(n)) { seen.add(n); todo.push(n); } return seen; };
+          const there = reach(start, (k) => edges[k]);
+          const back = reach(start, (k) => keys.filter((x) => edges[x].has(k)));
+          out.push({ tab, n: keys.length, unique: new Set(keys).size === keys.length, lost: keys.filter((k) => !there.has(k)), stuck: keys.filter((k) => !back.has(k)) });
+        }
+        return out;
+      });
+      const bad = res.filter((r) => r.lost.length || r.stuck.length || !r.unique || !r.n);
+      check(!bad.length, `focus ${w}x${h} ${q} (${res.map((r) => r.n).join('+')} items) ${bad.length ? JSON.stringify(bad) : ''}`);
+    }
+  }
+  await page.setViewport({ width: 1920, height: 1080 });
+
+  // 2. The real InputManager with a simulated Xbox controller and nothing else.
+  const pad = async (q) => {
+    await page.evaluateOnNewDocument(() => {
+      const b = () => ({ pressed: false, touched: false, value: 0 });
+      window.pad = { id: 'Xbox One Controller (test)', index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, b), timestamp: 0 };
+      window.padOn = true;
+      navigator.getGamepads = () => (window.padOn ? [window.pad, null, null, null] : [null, null, null, null]);
+    });
+    await open(q);
+  };
+  const press = async (i) => { await page.evaluate((n) => { window.pad.buttons[n] = { pressed: true, value: 1 }; }, i); await pause(60); await page.evaluate((n) => { window.pad.buttons[n] = { pressed: false, value: 0 }; }, i); await pause(60); };
+  const A = 0, B = 1, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
+  const state = () => page.evaluate(() => ({ screen: window.test.ui.current, focus: window.test.ui.nav.el?.dataset.focus, device: window.test.ui.root.dataset.device }));
+  const last = (name) => page.evaluate((n) => window.test.events.filter((e) => e.name === n).at(-1)?.data ?? null, name);
+  const at = async (screen, focus, text) => { const s = await state(); check(s.screen === screen && (focus === null || s.focus === focus), `${text}: ${s.screen}/${s.focus}`); };
+
+  await pad('screen=title&medals=0&input=1');
+  await press(DOWN); await press(UP);
+  check((await state()).device === 'xbox', 'prompts switch to the controller on first press');
+  await at('title', 'play', 'title');
+  await press(A); await at('welcome', 'tutorial', 'first Play offers training');
+  await press(A); check(await page.evaluate(() => window.test.events.some((e) => e.name === 'cmd:tutorial')), 'training starts');
+  await press(DOWN); await press(A); await at('courses', 'cloud-gardens', 'skip goes to courses');
+  check(await page.evaluate(() => window.test.save.tutorialDone), 'skipping is remembered');
+  await press(RIGHT); await press(A);
+  check((await last('cmd:play')) === null, 'a locked course cannot be started');
+  await press(LEFT); await press(UP); await at('courses', 'mode:time', 'up reaches the mode switch');
+  await press(RIGHT); await press(DOWN); await at('courses', 'cloud-gardens', 'down returns to the same card');
+  await press(A);
+  check(JSON.stringify(await last('cmd:play')) === '{"courseId":"cloud-gardens","mode":"score"}', 'starts the chosen course and mode');
+  await press(B); await at('title', 'play', 'back to title');
+  await press(DOWN); await press(A); await at('customise', 'suit-signal', 'customise');
+  await press(RIGHT); await press(RIGHT);
+  check((await last('style:change')).suitId === 'suit-canopy', 'a locked suit can be previewed');
+  await press(A);
+  check((await page.evaluate(() => window.test.save.style.suitId)) === 'suit-signal', 'but not worn');
+  await press(B);
+  check((await last('style:change')).suitId === 'suit-signal', 'leaving restores the worn suit');
+  await at('title', 'customise', 'title remembers the last choice');
+  await press(DOWN); await press(A); await at('settings', 'preset', 'settings');
+  await press(LEFT);
+  check(await page.evaluate(() => { const s = window.test.save.settings; return s.preset === 'medium' && s.ao === false; }), 'preset changes its group');
+  check(JSON.stringify(await last('settings:change')) === '{"key":"preset","value":"medium"}', 'settings:change is sent');
+  await press(DOWN); await press(DOWN); await press(A);
+  check(await page.evaluate(() => { const s = window.test.save.settings; return s.ao === true && s.preset === 'custom'; }), 'one effect makes it custom');
+  await press(B); await press(DOWN); await press(A); await at('howto', 'tutorial', 'how to play');
+  await press(B); await press(DOWN); await press(A); await at('credits', 'credits', 'credits');
+  await press(B); await at('title', 'credits', 'back from credits');
+  await press(B); await at('title', 'credits', 'back on the title does nothing');
+
+  // Every setting, with left/right and with A.
+  const settingsResult = await page.evaluate(() => {
+    const { ui, bus, save } = window.test, missing = new Set(Object.keys(save.settings)), bad = [];
+    ui.show('settings');
+    for (const tab of ['graphics', 'controls', 'audio', 'accessibility']) {
+      ui.nav.focus(ui.nav.byKey(`tab:${tab}`));
+      for (const el of ui.nav.all().filter((e) => e.classList.contains('row') && !['reset', 'fullscreen'].includes(e.dataset.focus))) {
+        const key = el.dataset.focus;
+        missing.delete(key);
+        ui.nav.focus(el);
+        for (const steps of [() => { bus.emit('ui:nav', { dir: 'left' }); }, () => { bus.emit('ui:nav', { dir: 'right' }); }, () => bus.emit('ui:confirm')]) {
+          save.setSetting(key, key === 'preset' ? 'medium' : save.settings[key] === true || save.settings[key] === false ? save.settings[key] : 1);
+          if (typeof save.settings[key] === 'number') save.setSetting(key, key === 'sensitivity' ? 1 : key === 'maxRenderScale' ? 0.7 : key === 'shadows' || key === 'particles' ? 1 : 0.5);
+          const was = save.settings[key];
+          steps();
+          if (save.settings[key] === was) bad.push(key);
+        }
+      }
+    }
+    ui.nav.focus(ui.nav.byKey('reset')); bus.emit('ui:confirm');
+    const armed = save.settings.preset === 'custom' || save.settings.preset !== 'high' || save.settings.sensitivity !== 1;
+    bus.emit('ui:confirm');
+    return { missing: [...missing], bad, armed, reset: save.settings.preset === 'high' && save.settings.shadows === 2 };
+  });
+  check(!settingsResult.missing.length && !settingsResult.bad.length, `every setting is listed and changes ${JSON.stringify(settingsResult)}`);
+  check(settingsResult.armed && settingsResult.reset, 'reset needs a second press, then works');
+
+  // 3. Pause, results, unplugging.
+  await page.evaluate(() => { const t = window.test; t.events.length = 0; t.start('pause'); });
+  await press(B); check((await last('cmd:resume')) !== null || (await page.evaluate(() => window.test.events.some((e) => e.name === 'cmd:resume'))), 'B resumes from pause');
+  for (const [i, name] of [[1, 'cmd:retry'], [2, 'input:respawn'], [4, 'cmd:menu']]) {
+    await page.evaluate(() => { const t = window.test; t.events.length = 0; t.start('pause'); });
+    for (let k = 0; k < i; k++) await press(DOWN);
+    await press(A);
+    check(await page.evaluate((n) => window.test.events.some((e) => e.name === n), name), `pause menu sends ${name}`);
+  }
+  await page.evaluate(() => window.test.start('pause'));
+  for (let k = 0; k < 3; k++) await press(DOWN);
+  await press(A); await at('settings', 'preset', 'settings from pause'); await press(B); await at('pause', 'settings', 'and back to pause');
+  await page.evaluate(() => { window.test.events.length = 0; window.test.start('fail'); });
+  await press(A); check(!(await page.evaluate(() => window.test.events.some((e) => e.name === 'cmd:retry'))), 'results ignore a press in the first moment');
+  await pause(700); await press(A); check(await page.evaluate(() => window.test.events.some((e) => e.name === 'cmd:retry')), 'then Retry works');
+  await press(DOWN); await press(A); check(!(await page.evaluate(() => window.test.events.some((e) => e.name === 'cmd:next'))), 'locked Next is refused');
+  await press(B); check((await last('cmd:menu'))?.screen === 'courses', 'B on results goes to course select');
+  await page.evaluate(() => { window.test.start('title'); window.padOn = false; });
+  await pause(150);
+  check(await page.evaluate(() => window.test.ui.noticeOpen), 'unplugging shows the notice');
+  const under = (await state()).focus;
+  await page.keyboard.press('ArrowDown', { delay: 60 }); await at('title', under, 'menus wait behind it');
+  await page.keyboard.press('Enter'); await pause(80);
+  check(!(await page.evaluate(() => window.test.ui.noticeOpen)), 'Enter closes it'); await at('title', under, 'without pressing the menu below');
+  check((await state()).device === 'keyboard', 'prompts switch to the keyboard');
+  await page.evaluate(() => { window.padOn = true; }); await pause(150);
+  await page.evaluate(() => { window.padOn = false; }); await pause(150);
+  await page.evaluate(() => { window.padOn = true; }); await pause(150);
+  check(!(await page.evaluate(() => window.test.ui.noticeOpen)), 'plugging it back in closes it');
+
+  // 4. Keyboard and mouse.
+  await page.evaluate(() => window.test.ui.nav.focus(window.test.ui.nav.byKey('play')));
+  await page.keyboard.press('ArrowDown', { delay: 60 }); await page.keyboard.press('Enter', { delay: 60 }); await pause(100);
+  await at('customise', null, 'keyboard opens customise'); await page.keyboard.press('Escape'); await pause(60);
+  const click = async (sel) => { const p = await page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, sel); await page.mouse.move(p[0], p[1], { steps: 3 }); await page.mouse.click(p[0], p[1]); await pause(120); };
+  await click('[data-focus="settings"]'); await at('settings', 'preset', 'mouse opens settings');
+  await click('[data-focus="tab:audio"]');
+  await page.evaluate(() => window.test.save.setSetting('music', 1));
+  await click('[data-focus="music"] .slider');
+  check(Math.abs((await page.evaluate(() => window.test.save.settings.music)) - 0.5) < 0.06, 'mouse sets a slider');
+  await click('[data-focus="tab:controls"]'); await click('[data-focus="invertY"]');
+  check(await page.evaluate(() => window.test.save.settings.invertY), 'mouse flips a switch once');
+  await page.keyboard.press('Enter'); await pause(80);
+  check(!(await page.evaluate(() => window.test.save.settings.invertY)), 'Enter after a click acts once');
+  await page.keyboard.press('Space'); await pause(80);
+  check(await page.evaluate(() => window.test.save.settings.invertY), 'Space after a click acts once');
+  await click('.prompts button.prompt'); await at('title', null, 'mouse Back works');
+
+  // 4b. Full screen. Real browser full screen; Esc is sent to the page, not to the browser's own handling.
+  await pad('screen=settings&input=1');
+  const fs = () => page.evaluate(() => { const row = document.querySelector('[data-focus="fullscreen"]'); return { real: !!document.fullscreenElement, shown: row?.querySelector('.row-value').textContent, first: row?.previousElementSibling === null, screen: window.test.ui.current, toast: document.querySelector('.toasts').textContent, locked: window.test.ui.fullscreen.locked }; });
+  await press(UP);
+  check((await fs()).first && (await state()).focus === 'fullscreen', 'full screen is the first graphics row');
+  const allow = (yes) => page.evaluate((v) => Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: v, hasBeenActive: v } }), yes);
+  await allow(false); await press(A); await pause(150);
+  let f = await fs();
+  check(!f.real && f.shown === 'Off' && f.toast.includes('Press F11 for full screen'), 'refused without a gesture: shows the F11 note');
+  await allow(true);
+  await page.evaluate(() => { const el = document.documentElement; el.requestFullscreen = () => Promise.reject(new TypeError('refused')); document.querySelector('.toasts').replaceChildren(); });
+  await press(A); await pause(150); f = await fs();
+  check(f.shown === 'Off' && f.toast.includes('Press F11'), 'refused by the browser: shows the F11 note');
+  await page.evaluate(() => { delete document.documentElement.requestFullscreen; });
+  await page.keyboard.press('Enter', { delay: 60 }); await pause(500); f = await fs();
+  check(f.real && f.shown === 'On', 'Enter turns it on');
+  console.log(`     Esc handed to the game in full screen (keyboard lock): ${f.locked}`);
+  await page.evaluate(() => { window.test.ui.fullscreen.locked = false; });
+  await page.keyboard.press('Escape', { delay: 60 }); await pause(80);
+  check((await fs()).screen === 'settings', 'without keyboard lock, Esc does not also go back');
+  await page.evaluate(() => { document.exitFullscreen(); return new Promise((r) => document.addEventListener('fullscreenchange', () => r(), { once: true })); });
+  await page.keyboard.press('Escape', { delay: 60 });
+  check((await fs()).screen === 'settings', 'an Esc arriving just after leaving is ignored');
+  await pause(500); f = await fs();
+  check(!f.real && f.shown === 'Off', 'the switch follows when the browser leaves full screen');
+  await page.keyboard.press('Enter', { delay: 60 }); await pause(500);
+  await page.keyboard.press('ArrowLeft', { delay: 60 }); await pause(500); f = await fs();
+  check(!f.real && f.shown === 'Off', 'the switch turns it off again');
+  await page.evaluate(() => { window.test.ui.fullscreen.locked = true; });
+  await page.keyboard.press('Escape', { delay: 60 }); await pause(80);
+  check((await fs()).screen === 'title', 'a normal Esc goes back once');
+
+  // 4c. Quit.
+  await page.evaluate(() => { window.closes = 0; window.close = () => { window.closes++; }; });
+  await press(UP); await press(UP);
+  await page.evaluate(() => window.test.ui.nav.focus(window.test.ui.nav.byKey('credits')));
+  await press(DOWN); await at('title', 'quit', 'Quit game is last on the title');
+  await press(A); await at('quit', 'stay', 'quit asks first, on the safe answer');
+  await press(A); await at('title', 'quit', 'keep playing returns');
+  await press(A); await press(DOWN); await press(A);
+  check((await page.evaluate(() => window.closes)) === 1 && (await state()).screen === 'quit', 'quit asks the window to close');
+  await pause(650);
+  check((await page.evaluate(() => document.querySelector('.menu-layer').textContent)).includes('You can close this window now.'), 'if it stays open, says so');
+  await press(A); await at('title', null, 'and the game can still be used');
+  await press(A); await press(DOWN); await press(A); await press(B); await pause(650);
+  await at('title', null, 'going back cancels the closing note');
+  const opened = new Promise((r) => browser.once('targetcreated', r));
+  await page.evaluate((u) => { window.open(u); }, url('screen=quit'));
+  const child = await (await opened).page();
+  await child.waitForFunction('window.testReady');
+  const gone = new Promise((r) => { child.once('close', () => r(true)); setTimeout(() => r(false), 3000); });
+  await child.evaluate(() => { const t = window.test; setTimeout(() => { t.ui.nav.focus(t.ui.nav.byKey('leave')); t.bus.emit('ui:confirm'); }, 0); });
+  check(await gone, 'a window that may be closed really closes');
+
+  // 4d. The five real courses: what the menus show against what the course files say, and unlocking in order.
+  await open('screen=title&medals=0');
+  const real = await page.evaluate(async () => {
+    const { ui, save, courseInfo, COURSE_IDS, start } = window.test;
+    const { medalFor } = await import('/src/modes/Scoring.js');
+    const { formatScore, formatTime } = await import('/src/ui/dom.js');
+    const text = (sel) => document.querySelector(sel)?.textContent.replace(/\s+/g, ' ') ?? '';
+    const defs = await Promise.all(COURSE_IDS.map(async (id) => (await import(`/src/courses/defs/${id}.js`)).default));
+    const bad = [], order = [];
+    const goals = (def, mode) => ['gold', 'silver', 'bronze'].map((t) => (mode === 'time' ? formatTime : formatScore)(def.medals[mode][t]));
+    for (const [i, def] of defs.entries()) {
+      if (def.id !== COURSE_IDS[i] || courseInfo(def.id).name !== def.name || courseInfo(def.id).blurb !== def.blurb) bad.push(`${def.id} name or blurb`);
+      const m = def.medals;
+      if (!(m.time.gold < m.time.silver && m.time.silver < m.time.bronze && m.score.gold > m.score.silver && m.score.silver > m.score.bronze)) bad.push(`${def.id} medal order`);
+      for (const mode of ['time', 'score']) {
+        save.setLast(def.id, mode); start('courses');
+        const card = document.querySelector(`[data-focus="${def.id}"]`), detail = text('.course-detail');
+        if (!card?.querySelector('.poster *') || !card.textContent.includes(def.name)) bad.push(`${def.id} card`);
+        if (!detail.includes(def.name) || !detail.includes(save.isUnlocked(def.id) ? def.blurb : 'To open this course')) bad.push(`${def.id} detail: ${detail}`);
+        for (const g of goals(def, mode)) if (!detail.includes(g)) bad.push(`${def.id} ${mode} target ${g} not in: ${detail}`);
+        const wide = [...document.querySelectorAll('.course-detail *, .card-foot *')].filter((e) => e.scrollWidth > e.clientWidth + 2 && getComputedStyle(e).display !== 'inline');
+        if (wide.length) bad.push(`${def.id} text cut: ${wide[0].textContent}`);
+      }
+      order.push(COURSE_IDS.filter((id) => save.isUnlocked(id)).length);
+      const splits = Array.from({ length: 24 }, (_, k) => k + 1), run = (time) => ({ courseId: def.id, mode: 'time', time, score: 0, medal: medalFor(def.medals, 'time', time, 0), splits });
+      const slow = run(def.medals.time.bronze + 5);
+      if (slow.medal || save.submit(slow).unlocked.length) bad.push(`${def.id}: no medal should open nothing`);
+      ui.show('results', { result: { ...slow, best: true, unlocked: [] } });
+      if (i < 4 && !text('[data-focus="next"]').includes(`Bronze or better on ${def.name}`)) bad.push(`${def.id} locked next: ${text('[data-focus="next"]')}`);
+      const good = run(def.medals.time.bronze - 1), saved = save.submit(good);
+      ui.show('results', { result: { ...good, best: saved.best, unlocked: saved.unlocked, previousBest: slow.time } });
+      const page = text('.scr-results');
+      if (good.medal !== 'bronze' || !page.includes('Bronze medal') || !page.includes(`${def.name}, Time Attack`)) bad.push(`${def.id} results`);
+      for (const g of goals(def, 'time')) if (!page.includes(g)) bad.push(`${def.id} results target ${g}`);
+      const next = defs[i + 1];
+      if (next && !(saved.unlocked.includes(next.id) && text('[data-focus="next"]').includes(next.name) && text('.unlocks').includes(next.name) && ui.nav.el.dataset.focus === 'next')) bad.push(`${def.id} should open ${next.id}`);
+      if (!next && document.querySelector('[data-focus="next"]')) bad.push('the last course has no next');
+    }
+    return { bad, order };
+  });
+  check(!real.bad.length, `five real courses: names, blurbs, posters, targets and results ${JSON.stringify(real.bad)}`);
+  check(real.order.join() === '1,2,3,4,5', `a bronze opens exactly the next course: ${real.order}`);
+
+  // 5. Tutorial: idling never advances it, doing the thing does.
+  await open('screen=hud&mode=practice&medals=0');
+  const tut = await page.evaluate(() => {
+    const { Tutorial, bus, ui, hud, save } = window.test, dt = 1 / 60;
+    const idle = { speed: 30, pitch: 0, roll: 0, tuck: 0, boosting: false, steerX: 0, steerY: 0, vel: { y: -3 } };
+    const none = { steerX: 0, steerY: 0, boost: false, tuck: 0 };
+    hud.state = 'running'; ui.runState = 'running';
+    const t = new Tutorial({ bus, ui }), log = [];
+    const go = (view, input, s) => { for (let i = 0; i < s * 60; i++) t.update(dt, { ...idle, ...view }, { ...none, ...input }); };
+    const doing = [
+      () => { go({}, { steerX: -1 }, 1); if (t.step !== 0) log.push('steer: one side was enough'); go({}, { steerX: 1 }, 1); },
+      () => { for (let v = 30; v < 50; v++) go({ pitch: -0.6, speed: v }, { steerY: -1 }, 0.1); },
+      () => go({ pitch: 0.4, vel: { y: 12 } }, { steerY: 1 }, 1.2),
+      () => go({ boosting: true }, { boost: true }, 1),
+      () => go({ tuck: 1 }, { tuck: 1 }, 1.2),
+      () => { bus.emit('run:ring', { index: 0, total: 9, type: 'normal' }); go({}, {}, 0.1); bus.emit('run:ring', { index: 1, total: 9, type: 'normal' }); go({}, {}, 0.1); },
+      () => { bus.emit('run:respawn'); go({}, {}, 0.2); if (t.step !== 6 || t.wait) log.push('respawn: a crash respawn counted'); bus.emit('input:respawn'); go({}, {}, 0.1); },
+    ];
+    doing.forEach((act, i) => {
+      go({}, {}, 3);
+      if (t.step !== i) log.push(`${i}: moved on by itself to ${t.step}`);
+      act(); go({}, {}, 1.2);
+      if (t.step !== i + 1) log.push(`${i}: did not advance (${t.step})`);
+    });
+    const done = save.tutorialDone, card = ui.prompt.textContent;
+    go({}, {}, 7);
+    const hidden = !ui.prompt.classList.contains('is-on');
+    save.tutorialDone = false;
+    const second = new Tutorial({ bus, ui });
+    window.test.start('pause');
+    const offered = !!ui.nav.byKey('skip');
+    ui.nav.focus(ui.nav.byKey('skip')); bus.emit('ui:confirm');
+    return { log, done, card, hidden, offered, skipped: save.tutorialDone && second.finished && !ui.tutorialActive };
+  });
+  check(!tut.log.length && tut.done && tut.hidden, `tutorial advances only on real actions ${JSON.stringify(tut.log)}`);
+  check(tut.offered && tut.skipped, 'tutorial can be skipped from pause');
+
+  // 6. HUD: arrow direction, cost per frame, layout work.
+  await open('screen=hud');
+  const arrows = await page.evaluate(async () => {
+    const { ui, hud, camera, RING_AT } = window.test, out = {};
+    window.test.setLive(false);
+    for (const [k, p] of Object.entries(RING_AT)) {
+      hud.nextRing.set(...p);
+      for (let i = 0; i < 120; i++) ui.update(hud, camera, 1 / 60);
+      out[k] = { arrow: ui.hud.flags.arrow.on, marker: ui.hud.flags.marker.on, x: Math.cos(ui.hud.arrowAngle), y: Math.sin(ui.hud.arrowAngle) };
+    }
+    return out;
+  });
+  check(arrows.ahead.marker && !arrows.ahead.arrow, 'a ring ahead gets a distance tag');
+  check(arrows.right.arrow && arrows.right.x > 0.9 && arrows.left.x < -0.9 && arrows.above.y < -0.9 && arrows.below.y > 0.9, 'arrow points right, left, up and down');
+  check(arrows.behind.arrow && arrows.behind.x > 0 && !arrows.behind.marker, 'a ring behind on the right points right');
+  const before = await page.metrics();
+  const cost = await page.evaluate(async () => {
+    const { ui, hud, camera } = window.test;
+    let ms = 0;
+    for (let i = 0; i < 600; i++) {
+      hud.time = i / 60; hud.speed = 30 + 25 * Math.sin(i / 40); hud.altitude = 400 - i * 0.2; hud.boost = (i % 100) / 100; hud.score = i * 7; hud.comboTimer = (i % 60) / 60;
+      hud.nextRing.set(Math.sin(i / 60) * 200, 5, -120);
+      const t = performance.now(); ui.update(hud, camera, 1 / 60); ms += performance.now() - t;
+      await new Promise(requestAnimationFrame);
+    }
+    return ms / 600;
+  });
+  const after = await page.metrics();
+  console.log(`     HUD: ${(cost * 1000).toFixed(0)} us of script per frame; ${((after.LayoutDuration - before.LayoutDuration) * 1000 / 600).toFixed(3)} ms layout and ${((after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000 / 600).toFixed(3)} ms style per frame`);
+  check(cost < 0.25, 'HUD script is cheap');
+
+  const problems = page.problems.filter((p) => !/404/.test(p));
+  check(!problems.length, `no console errors ${JSON.stringify(problems)}`);
+} finally { await browser.close(); }
+console.log(failed ? `${failed} FAILED` : 'all UI checks passed');
+process.exit(failed ? 1 : 0);
