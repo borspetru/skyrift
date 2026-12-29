@@ -6,14 +6,15 @@ import { focusable } from '../FocusNav.js';
 import { footer, menuItem } from './parts.js';
 
 const CONTROLS = [
-  ['steer', 'Steer', 'or move the mouse'], ['look', 'Look around', 'and move'], ['boost', 'Boost', 'or left click'], ['tuck', 'Tuck: narrow and fast'],
+  ['steer', 'Steer', 'or move the mouse'], ['look', 'Look around', 'and move'], ['tuck', 'Tuck: narrow and fast'],
   ['respawn', 'Back to checkpoint'], ['camera', 'Switch camera'], ['restart', 'Restart the run'], ['pause', 'Pause'],
 ];
 
 export function howto(ui) {
+  const swapped = ui.save.settings.ltMode === 'turn';
   const tips = [
     ['Dive, then climb', 'Falling gives you speed and climbing spends it. Go too slowly and you stall.'],
-    ['Fill your boost', 'Rings and near misses top it up. Pass close to rock without touching it.'],
+    ['Rings push you', 'Every ring gives you a burst of speed by itself. Purple rings push hardest.'],
     ['Tuck through gaps', 'Folded wings make you smaller and quicker, but slower to turn.'],
     ['Crash and carry on', 'You are back at your last checkpoint in under a second.'],
   ];
@@ -24,7 +25,7 @@ export function howto(ui) {
         h('div.howto', null,
           h('table.controls', null,
             h('thead', null, h('tr', null, h('th'), h('th', null, 'Xbox controller'), h('th', null, 'Keyboard and mouse'))),
-            h('tbody', null, CONTROLS.map(([action, label, extra]) => h('tr', null, h('th', null, label), h('td', null, xboxGlyph(action)), h('td', null, keyGlyph(action), extra ? h('small', null, extra) : null))))),
+            h('tbody', null, CONTROLS.map(([action, label, extra]) => h('tr', null, h('th', null, swapped && action === 'tuck' ? 'Open wings: turn hard' : label), h('td', null, xboxGlyph(action)), h('td', null, keyGlyph(action), extra ? h('small', null, extra) : null))))),
           h('div.tips', null, tips.map(([t, d]) => h('div.tip', null, h('h3', null, t), h('p', null, d))), h('div.tips-art', { html: figure(SUITS[0], '#ffffff') }))),
         h('nav.menu.menu-row', null, menuItem(ui, { key: 'tutorial', label: 'Fly the training run', main: true, onconfirm: () => ui.bus.emit('cmd:tutorial') })),
         footer({ action: 'confirm', label: 'Start training' }, { action: 'back', label: 'Back', onclick: () => ui.back() }))),

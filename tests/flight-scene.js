@@ -63,14 +63,14 @@ ghost.setVisible(false);
 scene.add(ghost.object3D);
 
 const events = [];
-for (const name of ['input:pause', 'input:restart', 'input:respawn', 'input:camera', 'input:device', 'ui:nav', 'ui:confirm', 'ui:back']) {
+for (const name of ['input:pause', 'input:restart', 'input:respawn', 'input:camera', 'input:device', 'ui:nav', 'ui:confirm', 'ui:back', 'ui:tab']) {
   bus.on(name, (data) => events.push({ name, data }));
 }
 const prev = createFlightState(), curr = createFlightState(), view = createFlightState();
 let acc = 0, paused = false, override = null, orbit = null;
 
 function reset(o = {}) {
-  flight.reset({ pos: [0, 900, 0], yaw: 0, boost: 1, ...o });
+  flight.reset({ pos: [0, 900, 0], yaw: 0, ...o });
   flight.copyState(curr); copyFlightState(curr, prev); copyFlightState(curr, view);
   acc = 0;
   rig.snap(view);
@@ -118,7 +118,7 @@ function draw() {
     camera.fov = orbit.fov ?? 40; camera.updateProjectionMatrix();
   }
   renderer.render(scene, camera);
-  hud.textContent = `${Math.round(view.speed)} m/s  ${Math.round(view.pos.y)} m  boost ${(view.boost * 100) | 0}%  ${view.stalled ? 'STALL' : ''}\n`
+  hud.textContent = `${Math.round(view.speed)} m/s  ${Math.round(view.pos.y)} m  ${view.boosting ? 'BOOST' : ''}  ${view.stalled ? 'STALL' : ''}\n`
     + `${input.device}${input.connected ? ' (controller connected)' : ''}  camera ${rig.mode}  fov ${camera.fov.toFixed(0)}${paused ? '\nPAUSED: confirm to resume' : ''}`;
 }
 

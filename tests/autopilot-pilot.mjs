@@ -14,12 +14,14 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
  * gain       how firmly it corrects
  * jitter     random stick error (0..1)
  * wander     metres the aim drifts off the line
- * boost/tuck how it uses them: 0 never, 1 eagerly on straights
+ * tuck       how far it folds its wings on straights
+ * swapped    plays with LT set to turn: folded all the time, wings open only while it needs to turn
  */
 export const PROFILES = {
-  clean: { reaction: 0.16, gain: 3, jitter: 0, wander: 0, boost: 0, tuck: 0 },
-  fast: { reaction: 0.16, gain: 3.4, jitter: 0, wander: 0, boost: 1, tuck: 0.8 },
-  sloppy: { reaction: 0.28, gain: 1.5, jitter: 0.25, wander: 5, boost: 0.15, tuck: 0 },
+  clean: { reaction: 0.16, gain: 3, jitter: 0, wander: 0, tuck: 0 },
+  fast: { reaction: 0.16, gain: 3.4, jitter: 0, wander: 0, tuck: 0.8 },
+  sloppy: { reaction: 0.28, gain: 1.5, jitter: 0.25, wander: 5, tuck: 0 },
+  swapped: { reaction: 0.16, gain: 3.4, jitter: 0, wander: 0, tuck: 1, swapped: true },
 };
 
 export class SimulatedPlayer {
@@ -29,7 +31,7 @@ export class SimulatedPlayer {
     this.rng = createRng(seed);
     this.delay = Math.max(1, Math.round(profile.reaction / FIXED_DT));
     this.history = Array.from({ length: this.delay }, () => createFlightState());
-    this.input = { steerX: 0, steerY: 0, boost: false, tuck: 0, lookX: 0, lookY: 0 };
+    this.input = { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 };
     this.noise = { x: 0, y: 0, ax: 0, ay: 0 };
     this.reset();
   }
@@ -40,7 +42,7 @@ export class SimulatedPlayer {
     const { p, path, input } = this, i = this.n % this.delay;
     const seen = this.history[i];
     const ready = this.n >= this.delay;
-    if (ready) this.#steer(seen, flight); else { input.steerX = input.steerY = 0; input.boost = false; }
+    if (ready) this.#steer(seen, flight); else { input.steerX = input.steerY = 0; }
     copyFlightState(flight.state, seen);
     this.n++;
     void p; void path;
@@ -67,14 +69,13 @@ export class SimulatedPlayer {
     input.steerX = clamp(-yawErr * p.gain / flight.maxTurnRate(speed) + noise.x * p.jitter, -1, 1);
     input.steerY = clamp(pitchErr * (p.gain * 1.25) / flight.maxPitchRate(speed) + noise.y * p.jitter * 0.7, -1, 1);
 
-    // Boost and tuck only when lined up and the line ahead is straight enough for the speed.
+    // Tuck only when lined up and the line ahead is straight enough for the speed.
     path.tangentAt(this.s + 5, t0);
     let bend = 0;
     for (let d = 20; d <= speed * 1.9; d += 15) bend = Math.max(bend, t0.angleTo(path.tangentAt(this.s + d, t1)));
     const lined = off < 6 && Math.abs(yawErr) < 0.15;
-    const want = p.boost > 0 && lined && bend < 0.42 && st.speed < 78 && st.boost > (input.boost ? 0.02 : 1.1 - p.boost);
-    input.boost = want;
-    input.tuck = p.tuck > 0 && lined && bend < 0.25 ? p.tuck : 0;
+    if (p.swapped) input.tuck = bend < 0.35 && Math.abs(yawErr) < 0.25 && Math.abs(pitchErr) < 0.3 ? 1 : 0;
+    else input.tuck = p.tuck > 0 && lined && bend < 0.25 ? p.tuck : 0;
   }
 }
 

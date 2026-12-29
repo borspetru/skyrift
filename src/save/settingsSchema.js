@@ -27,6 +27,8 @@ export const SETTINGS_SCHEMA = {
   antialias: bool(d.antialias),
   autoResolution: bool(true),
   maxRenderScale: range(0.5, 1, 0.05, d.maxRenderScale),
+  /** What holding LT (or Shift) does: 'speed' folds the wings, 'turn' opens them and folded is the normal state. */
+  ltMode: { type: 'enum', values: ['speed', 'turn'], def: 'speed' },
   sensitivity: range(0.4, 2, 0.1, 1),
   invertY: bool(false),
   rumble: range(0, 1, 0.1, 0.8),

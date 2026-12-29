@@ -15,17 +15,18 @@
  *   speed            30 m/s     50 m/s     80 m/s
  *   turn radius      24 m       45 m       87 m      full stick, holding speed
  *   ... fully tucked 42 m       82 m       158 m
- *   5 m sidestep     21 m       30 m       44 m      distance ahead you must start a full-stick dodge
- *   15 m sidestep    28 m       43 m       62 m
+ *   5 m sidestep     21 m       31 m       44 m      distance ahead you must start a full-stick dodge
+ *   15 m sidestep    29 m       44 m       63 m
  *   maximum climb    14 m       39 m       78 m      height gained from level flight, no boost, before stalling
  *   ... over         33 m       70 m       114 m     horizontal distance used
- *   dive pull-out    28 m       46 m       74 m      height lost levelling out of an 80 degree dive
+ *   dive pull-out    30 m       48 m       76 m      height lost levelling out of an 80 degree dive
  *
  * Those are limits. Ask for at most 60 % of them on a main route: radius >= 40 / 75 / 145 m, climb <= 8 / 23 / 45 m.
  * Steady speed by nose angle: level 30 m/s, -10 deg 45, -20 deg 55, -30 deg 62, -45 deg 70, -80 deg 80
  * (tucked: 55, 65, 72, 81, 91 for the dives). Hands-off glide ratio is 10:1.
- * From cruise, a full dive reaches 60 m/s in 2.8 s and 75 m/s in 5.2 s. A full boost lasts 2.5 s, adds about
- * 42 m/s in level flight and is worth about 100 m of extra climb.
+ * From cruise, a full dive reaches 60 m/s in 2.8 s and 75 m/s in 5.2 s.
+ * Boost is automatic: every ring calls `addBoost(seconds)`, a push of `boostAccel` along the nose that fades out between
+ * `boostFadeFrom` and `boostFadeTo`, so a chain of rings cannot carry the player beyond control.
  * Wind: `accel` settles into a drift of accel / 1.2 within about 2 s (an updraft of 20 m/s^2 lifts at 16 m/s).
  *
  * ---------------------------------------------------------------------------------------------------------
@@ -68,19 +69,22 @@ export const TUNING = {
   tuckPitch: 0.72,
   bank: 62 * DEG,
   bankTuck: 42 * DEG,
+  // Rolling stays crisp, as any delay there makes the game hard to steer; the weight is in the nose, the drift and the bank.
   rollFrequency: 15,
-  pitchResponse: 15,
+  pitchResponse: 12,
+  /** Extra sink in a bank, because part of the lift goes into the turn: share of (1 / cos(roll) - 1). */
+  bankSink: 0.4,
   maxPitch: 80 * DEG,
   /** Hands-off, the nose drifts back to level at this rate (1/s). */
   autoLevel: 0.55,
 
   /** How quickly the velocity swings round to the nose (1/s). Lower = more slip. */
-  follow: 8,
-  followTuck: 6,
+  follow: 7,
+  followTuck: 5.3,
 
-  boostAccel: 24,
-  boostDuration: 2.5,
-  boostMinStart: 0.05,
+  boostAccel: 20,
+  boostFadeFrom: 38,
+  boostFadeTo: 56,
 
   /** Wind accelerates an air-mass drift that decays at this rate, so steady drift = accel / windDamping. */
   windDamping: 1.2,
@@ -159,12 +163,12 @@ export class FlightModel {
     this.reset({ pos: new Vector3(), yaw: 0 });
   }
 
-  /** @param {{pos: Vector3|number[], yaw:number, pitch?:number, speed?:number, boost?:number}} start */
-  reset({ pos, yaw, pitch = 0, speed = FLIGHT.CRUISE, boost = 0.5 }) {
+  /** @param {{pos: Vector3|number[], yaw:number, pitch?:number, speed?:number, boost?:number}} start (boost in seconds) */
+  reset({ pos, yaw, pitch = 0, speed = FLIGHT.CRUISE, boost = 0 }) {
     const s = this.state;
     if (Array.isArray(pos)) s.pos.fromArray(pos); else s.pos.copy(pos);
     s.yaw = yaw; s.pitch = clamp(pitch, -this.tuning.maxPitch, this.tuning.maxPitch); s.roll = 0;
-    s.speed = speed; s.boost = clamp(boost, 0, 1); s.boosting = false;
+    s.speed = speed; s.boost = Math.max(0, boost); s.boosting = false;
     s.tuck = 0; s.stalled = false; s.steerX = 0; s.steerY = 0;
     setOrientation(s.quat, s.yaw, s.pitch, 0);
     this.#setNose();
@@ -176,8 +180,9 @@ export class FlightModel {
     this.#rollRate = 0; this.#pitchRate = 0; this.#stall = 0;
   }
 
-  addBoost(amount) {
-    this.state.boost = clamp(this.state.boost + amount, 0, 1);
+  /** Pushes the glider forward for `seconds`. A new boost replaces a shorter one; they do not add up. */
+  addBoost(seconds) {
+    this.state.boost = Math.max(this.state.boost, seconds);
   }
 
   copyState(out) { return copyFlightState(this.state, out); }
@@ -249,7 +254,7 @@ export class FlightModel {
     const dir = this.#dir;
     if (v > 1e-3) dir.copy(air).multiplyScalar(1 / v); else dir.copy(this.#nose);
     const target = this.#target.copy(this.#nose).multiplyScalar(Math.max(v, 1));
-    target.y -= lerp(T.sink, T.tuckSink, tuck);
+    target.y -= lerp(T.sink, T.tuckSink, tuck) * (1 + T.bankSink * (1 / Math.max(0.4, Math.cos(s.roll)) - 1));
     target.normalize();
     const oldX = dir.x, oldY = dir.y, oldZ = dir.z;
     dir.lerp(target, 1 - Math.exp(-lerp(T.follow, T.followTuck, tuck) * lift * dt));
@@ -273,13 +278,10 @@ export class FlightModel {
     }
 
     // --- Boost ---------------------------------------------------------------------------------------------
-    if (input.boost && s.boost > (s.boosting ? 0 : T.boostMinStart)) {
-      s.boosting = true;
-      s.boost = Math.max(0, s.boost - dt / T.boostDuration);
-      air.addScaledVector(this.#nose, T.boostAccel * dt);
-      if (s.boost === 0) s.boosting = false;
-    } else {
-      s.boosting = false;
+    s.boosting = s.boost > 0;
+    if (s.boosting) {
+      s.boost = Math.max(0, s.boost - dt);
+      air.addScaledVector(this.#nose, T.boostAccel * (1 - smoothstep(T.boostFadeFrom, T.boostFadeTo, v)) * dt);
     }
     v = air.length();
     if (v > T.speedCap) { air.multiplyScalar(T.speedCap / v); }

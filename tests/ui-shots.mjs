@@ -3,6 +3,7 @@ import { launch, openPage } from '../tools/browser.mjs';
 
 const SIZES = { '720p': [1280, 720], '1080p': [1920, 1080], ultrawide: [3440, 1440] };
 const SHOTS = {
+  controls: 'screen=settings', 'controls-keys': 'screen=settings&device=keyboard',
   title: 'screen=title', quit: 'screen=quit', closed: 'screen=closed', welcome: 'screen=welcome', courses: 'screen=courses', 'courses-new': 'screen=courses&medals=0&device=keyboard',
   customise: 'screen=customise', settings: 'screen=settings', howto: 'screen=howto', credits: 'screen=credits',
   boot: 'screen=boot', loading: 'screen=loading', pause: 'screen=pause&bg=night', results: 'screen=results', 'results-score': 'screen=score&bg=night',
@@ -28,6 +29,7 @@ try {
         if (n === 'courses-new') { t.bus.emit('ui:nav', { dir: 'right' }); t.bus.emit('ui:nav', { dir: 'right' }); }
         if (n === 'customise') for (let i = 0; i < 3; i++) t.bus.emit('ui:nav', { dir: 'right' });
         if (n === 'settings') for (let i = 0; i < 6; i++) t.bus.emit('ui:nav', { dir: 'down' });
+        if (n.startsWith('controls')) { t.bus.emit('ui:tab', { dir: 1 }); t.bus.emit('ui:nav', { dir: 'right' }); }
         if (n === 'disconnected') t.bus.emit('input:device', { device: 'keyboard', connected: false });
         if (n === 'hud-sky') t.bus.emit('run:nearmiss', { distance: 1.24, points: 150 });
         if (n === 'lesson') { t.tut = new t.Tutorial({ bus: t.bus, ui: t.ui }); t.ui.setPromptProgress(0.6); }

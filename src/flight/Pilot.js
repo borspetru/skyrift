@@ -19,8 +19,16 @@ const DEG = Math.PI / 180;
 const _ice = new Color(0.55, 0.88, 1);
 const DEFAULT_STYLE = { suit: '#e2572b', trail: '#ffd23f' };
 
+/**
+ * Loose parts of the body: name, spring frequency (rad/s) and damping (1 = no overshoot). They are pushed by the forces the
+ * pilot really feels, so limbs give, swing past and settle, the light arms sooner than the heavy legs.
+ */
+const FLEX = [['armL', 17, 0.42], ['armR', 17, 0.42], ['sweep', 14, 0.5], ['legs', 10, 0.38], ['trail', 8, 0.36], ['back', 11, 0.55], ['nod', 13, 0.5]];
+const G = 20;
+const FLEX_STEP = 1 / 120;
+
 /** Everything the pose depends on. Angles are derived from these in `applyPose`. */
-const makePose = () => ({ time: 0, tuck: 0, turn: 0, pull: 0, wind: 0.3, stall: 0, first: 0, crash: 0, daze: 0, seed: 0 });
+const makePose = () => ({ time: 0, tuck: 0, turn: 0, look: 0, pull: 0, wind: 0.3, stall: 0, first: 0, crash: 0, daze: 0, seed: 0, ...Object.fromEntries(FLEX.map(([k]) => [k, 0])) });
 
 const _loose = new Vector3();
 const _dir = new Vector3(), _side = new Vector3(), _twist = new Vector3();
@@ -74,14 +82,15 @@ function applyPose(rig, pose) {
   const d = rig.drives, spread = 1 - tuck;
 
   // Torso: gentle arch, deeper when pulling up, flat when tucked or pushing down. Leans into the turn.
-  const arch = 0.1 * spread + 0.24 * Math.max(0, pull) - 0.1 * Math.max(0, -pull) + 0.02 * buzz(pose, 1) + crash * (0.38 * swing(pose, 1) - 0.18);
-  const lean = turn * 0.13 * (1 - 0.4 * tuck) + crash * 0.3 * swing(pose, 2);
+  const arch = 0.1 * spread + pose.back + 0.24 * Math.max(0, pull) - 0.1 * Math.max(0, -pull) + 0.02 * buzz(pose, 1) + crash * (0.38 * swing(pose, 1) - 0.18);
+  const lean = turn * 0.13 * (1 - 0.4 * tuck) - pose.trail * 0.35 + crash * 0.3 * swing(pose, 2);
   poseTorso(rig, d.hips, 0, arch, lean, turn);
   for (let i = 0; i < d.spine.length; i++) poseTorso(rig, d.spine[i], (i + 1) / d.spine.length, arch, lean, turn);
 
   // Head: chin up, looking along the flight path and into the turn.
-  const tilt = lerp(0.95 - 0.35 * tuck + 0.22 * pull, 0.15 + 0.5 * swing(pose, 3), crash);
-  const look = turn * 0.4 + crash * 0.5 * swing(pose, 4);
+  const tilt = lerp(0.95 - 0.35 * tuck + 0.22 * pull - pose.nod, 0.15 + 0.5 * swing(pose, 3), crash);
+  // People look where they want to go before the body follows, and glance about on a quiet stretch.
+  const look = pose.look * 0.62 + (1 - Math.abs(pose.look)) * 0.07 * (Math.sin(pose.time * 0.43) + Math.sin(pose.time * 0.71 + 2)) + crash * 0.5 * swing(pose, 4);
   poseHead(rig, d.neck, 0.5, tilt, arch, look);
   poseHead(rig, d.head, 1, tilt, arch, look);
 
@@ -92,9 +101,9 @@ function applyPose(rig, pose) {
 
     // Arms: angle measured from straight back. Tucking sweeps them to the hips; the inside arm drops and draws in.
     let back = lerp(74 * DEG, 17 * DEG, tuck);
-    back += (-into * 0.24 - 0.05 * Math.abs(turn)) * lerp(1, 0.3, tuck) + 0.16 * pull * spread + w * 0.5;
+    back += (-into * 0.24 - 0.05 * Math.abs(turn)) * lerp(1, 0.3, tuck) + 0.16 * pull * spread + w * 0.5 - pose.sweep;
     back = lerp(back, 164 * DEG - into * 0.04, first);
-    let rise = lerp(0.1, 0.02, tuck) - into * 0.2 * spread - 0.12 * Math.max(0, pull) * spread + w;
+    let rise = lerp(0.1, 0.02, tuck) - into * 0.2 * spread - 0.12 * Math.max(0, pull) * spread + w + (i ? pose.armR : pose.armL) * lerp(1, 0.35, tuck);
     rise = lerp(rise, -0.1 - into * 0.05 + w, first);
     const bent = lerp(0.1, 0.04, tuck) + Math.max(0, into) * 0.16 * spread;
     // Limp, every joint swings by itself, but elbows and knees still only fold the way they can.
@@ -106,12 +115,12 @@ function applyPose(rig, pose) {
 
     // Legs: apart to stretch the leg wing, together when tucked. The outside leg kicks out in a turn.
     const l = buzz(pose, 7 + s);
-    const open = lerp(19 * DEG, 3.5 * DEG, tuck) - into * 0.09 * spread + l * 0.3;
-    const drop = -0.04 + 0.2 * Math.max(0, pull) * spread - into * 0.1 * spread + l * 0.5;
+    const open = lerp(19 * DEG, 3.5 * DEG, tuck) - into * 0.09 * spread + l * 0.3 + s * pose.trail * lerp(1, 0.6, tuck);
+    const drop = -0.04 + 0.2 * Math.max(0, pull) * spread - into * 0.1 * spread + l * 0.5 + pose.legs;
     _side.set(s * 0.12, -1, 0);
     const legOut = 0.38 + 0.22 * swing(pose, j + 3), legUp = -0.35 + 0.6 * swing(pose, j + 4), knee = 0.75 + 0.55 * swing(pose, j + 5);
     rig.aim(d[`thigh${side}`], slacken(pose, s, legOut, legUp, limb(s, open, drop, _dir)), _side);
-    rig.aim(d[`shin${side}`], slacken(pose, s, legOut * 0.7, legUp + knee, limb(s, open * 0.85, drop + lerp(0.13, 0.03, tuck) + Math.max(0, into) * 0.12, _dir)), _side);
+    rig.aim(d[`shin${side}`], slacken(pose, s, legOut * 0.7, legUp + knee, limb(s, open * 0.85, drop + lerp(0.13, 0.03, tuck) + Math.max(0, into) * 0.12 + pose.legs * 0.8, _dir)), _side);
     // Toes pointed; the instep faces the ground.
     slacken(pose, s, legOut * 0.5, legUp + knee - 0.7, limb(s, open * 0.6, -0.22, _dir));
     rig.aim(d[`foot${side}`], _dir, _side);
@@ -132,6 +141,10 @@ export class Pilot {
   #crashed = false;
   #slots = new Map();
   #helmet = [];
+  #flexRate = Object.fromEntries(FLEX.map(([k]) => [k, 0]));
+  #flexGoal = Object.fromEntries(FLEX.map(([k]) => [k, 0]));
+  #vel = new Vector3(); #accel = new Vector3(); #axis = new Vector3();
+  #rollRate = 0; #lastRoll = 0; #turnRate = 0; #lastYaw = 0;
 
   constructor({ assets, materials } = {}) {
     this.#assets = assets; this.#materials = materials;
@@ -223,10 +236,46 @@ export class Pilot {
     this.#crashed = on;
   }
 
+  /** Lets the body give way to what it feels: G in turns and pull-outs, the shove of a boost, air on a rolling wing. */
+  #flex(dt, view) {
+    if (!(dt > 0)) return;
+    const p = this.#pose, goal = this.#flexGoal, axis = this.#axis;
+    axis.subVectors(view.vel, this.#vel); this.#vel.copy(view.vel);
+    // A jump in speed is a respawn, a bounce or a crash, not something to brace against.
+    const real = axis.length() < 6 + 90 * dt && !this.#crashed;
+    const roll = clamp((view.roll - this.#lastRoll) / dt, -8, 8), yaw = clamp((view.yaw - this.#lastYaw) / dt, -3, 3);
+    this.#lastRoll = view.roll; this.#lastYaw = view.yaw;
+    if (real) axis.multiplyScalar(1 / dt); else axis.set(0, 0, 0);
+    this.#accel.lerp(axis, ease(12, dt));
+    this.#rollRate += ((real ? roll : 0) - this.#rollRate) * ease(18, dt);
+    this.#turnRate += ((real ? yaw : 0) - this.#turnRate) * ease(10, dt);
+    axis.set(0, 1, 0).applyQuaternion(view.quat);
+    const load = clamp((this.#accel.dot(axis) + G * axis.y) / G - 1, -1.6, 3);
+    axis.set(0, 0, -1).applyQuaternion(view.quat);
+    const surge = clamp((this.#accel.dot(axis) + G * axis.y) / G, -1.5, 1.5);
+
+    goal.armL = load * 0.1 + this.#rollRate * 0.045;
+    goal.armR = load * 0.1 - this.#rollRate * 0.045;
+    goal.sweep = surge * 0.13 + Math.max(0, load) * 0.03;
+    goal.legs = -load * 0.085 + surge * 0.05;
+    goal.trail = clamp(this.#turnRate * 0.16 + this.#rollRate * 0.02, -0.3, 0.3);
+    goal.back = load * 0.045;
+    goal.nod = load * 0.09;
+    for (let left = Math.min(dt, 0.1); left > 1e-6; left -= FLEX_STEP) {
+      const h = Math.min(left, FLEX_STEP);
+      for (const [k, w, damping] of FLEX) {
+        this.#flexRate[k] += (w * w * (goal[k] - p[k]) - 2 * damping * w * this.#flexRate[k]) * h;
+        p[k] = clamp(p[k] + this.#flexRate[k] * h, -0.5, 0.5);
+      }
+    }
+  }
+
   update(dt, view) {
     const p = this.#pose;
+    this.#flex(dt, view);
+    p.look += (clamp(view.steerX, -1, 1) - p.look) * ease(14, dt);
     p.time += dt;
-    p.turn += (clamp(view.steerX, -1, 1) - p.turn) * ease(8, dt);
+    p.turn += (clamp(view.steerX, -1, 1) - p.turn) * ease(6, dt);
     p.pull += (clamp(view.steerY, -1, 1) - p.pull) * ease(7, dt);
     p.tuck += (clamp(view.tuck, 0, 1) - p.tuck) * ease(16, dt);
     p.wind += (clamp((view.speed - 12) / 78, 0, 1) + (view.boosting ? 0.15 : 0) - p.wind) * ease(5, dt);
@@ -241,7 +290,10 @@ export class Pilot {
     this.body.position.copy(view.pos);
     // The body leads the bank slightly and rides the bumps at speed.
     const shake = 0.004 + 0.012 * p.wind * p.wind;
-    this.#quat.set(Math.sin(p.time * 23) * shake * 0.5, 0, Math.sin(p.time * 17 + 1) * shake - p.turn * 0.05, 1).normalize();
+    // Nobody holds perfectly still in moving air: slow, uneven wobbles that the pilot keeps correcting.
+    const t = p.time, sway = (0.008 + 0.012 * p.wind) * (1 - 0.4 * p.tuck);
+    const wobble = (a, b, c) => Math.sin(t * a + c) * 0.6 + Math.sin(t * b + c * 1.9) * 0.4;
+    this.#quat.set(Math.sin(t * 23) * shake * 0.5 + wobble(1.9, 3.1, 0) * sway * 0.7, wobble(1.3, 2.3, 2) * sway * 0.6, Math.sin(t * 17 + 1) * shake - p.turn * 0.05 + wobble(1.7, 2.9, 4) * sway, 1).normalize();
     this.body.quaternion.copy(view.quat).multiply(this.#quat);
 
     this.#tipL.copy(this.wingsuit.tipL).applyQuaternion(this.body.quaternion).add(view.pos);

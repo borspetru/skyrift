@@ -89,11 +89,10 @@ export class Hud {
         $.scoreBox = h('div.hud-tr.plate', null,
           h('div.hud-label', null, 'Score'), $.score = h('div.hud-score'),
           $.comboBox = h('div.hud-combo', null, h('b', null, '\u00d7', $.combo = h('span')), h('div.track', null, $.comboBar = h('div.fill')))),
-        h('div.hud-bl.plate', null,
+        $.speedBox = h('div.hud-bl.plate', null,
           h('div.hud-row', null, $.speed = h('span.hud-big'), h('span.unit', null, 'km/h')),
           h('div.gauge', null, $.speedBar = h('div.fill'), h('div.gauge-ticks'))),
         h('div.hud-br.plate', null, h('div.hud-label', null, 'Altitude'), h('div.hud-row', null, $.alt = h('span.hud-mid'), h('span.unit', null, 'm'))),
-        $.boost = h('div.hud-boost.plate', null, glyph('boost'), h('span.hud-label', null, 'Boost'), h('div.boost-track', null, $.boostBar = h('div.fill'), h('div.boost-cuts'))),
         $.fps = h('div.hud-fps', null, $.fpsText = h('span'), ' fps')),
       $.stall = h('div.hud-stall', null, $.warnTitle = h('b'), $.warnText = h('span')),
       $.count = h('div.hud-count'),
@@ -108,11 +107,11 @@ export class Hud {
       score: new NumberText($.score), combo: new NumberText($.combo), fps: new NumberText($.fpsText),
       arrow: new NumberText($.arrowDist.firstChild), marker: new NumberText($.marker.firstChild),
     };
-    this.bars = { ring: new Bar($.ringBar), combo: new Bar($.comboBar), speed: new Bar($.speedBar), boost: new Bar($.boostBar) };
+    this.bars = { ring: new Bar($.ringBar), combo: new Bar($.comboBar), speed: new Bar($.speedBar) };
     this.flags = {
       shown: new Flag(this.el, 'is-on'), practice: new Flag(this.el, 'is-practice'), split: new Flag($.split, 'is-on'), ahead: new Flag($.split, 'is-ahead'),
       score: new Flag($.scoreBox, 'is-on'), combo: new Flag($.comboBox, 'is-on'), stall: new Flag($.stall, 'is-on'),
-      boosting: new Flag($.boost, 'is-boosting'), low: new Flag($.boost, 'is-low'), arrow: new Flag($.arrow, 'is-on'),
+      boosting: new Flag($.speedBox, 'is-boosting'), arrow: new Flag($.arrow, 'is-on'),
       arrowDist: new Flag($.arrowDist, 'is-on'), marker: new Flag($.marker, 'is-on'), fps: new Flag($.fps, 'is-on'),
     };
     this.pops = [...$.pops.children];
@@ -151,8 +150,6 @@ export class Hud {
     text.speed.set(Math.round(s.speed * MS_TO_KMH));
     bars.speed.set(s.speed / FULL_SPEED);
     text.alt.set(Math.max(0, Math.round(s.altitude)));
-    bars.boost.set(s.boost);
-    flags.low.set(s.boost < 0.12);
     this.#warn(s.state !== 'running' ? null : s.stalled ? 'stall' : s.warning ?? null);
     flags.practice.set(s.mode === 'practice');
 

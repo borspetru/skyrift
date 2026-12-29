@@ -14,7 +14,7 @@ import { UI } from '../ui/UI.js';
 import { Tutorial } from '../ui/Tutorial.js';
 import { AudioEngine } from '../audio/AudioEngine.js';
 
-const IDLE_INPUT = Object.freeze({ steerX: 0, steerY: 0, boost: false, tuck: 0, lookX: 0, lookY: 0 });
+const IDLE_INPUT = Object.freeze({ steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 });
 const ATTRACT_SPEED = 24;
 
 const makeView = () => ({

@@ -3,6 +3,7 @@ import { h, svg } from './dom.js';
 // Both versions of every prompt are built once; CSS shows the one for the device in use.
 const disc = (letter, color) => `<svg class="gx" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#10202c"/><circle cx="16" cy="16" r="14" fill="none" stroke="${color}" stroke-width="2"/><text x="16" y="22.3" text-anchor="middle" font-size="18" font-weight="700" fill="${color}">${letter}</text></svg>`;
 const trigger = (label) => `<svg class="gx gx-wide" viewBox="0 0 40 32"><path d="M7 30V17C7 7 13 2 22 2h11v28z" fill="#10202c" stroke="#f3f7f6" stroke-width="2" stroke-linejoin="round"/><text x="21" y="23" text-anchor="middle" font-size="14" font-weight="700" fill="#f3f7f6">${label}</text></svg>`;
+const bumper = (label, d) => `<svg class="gx gx-bumper" viewBox="0 5 40 23"><path d="${d}" fill="#10202c" stroke="#f3f7f6" stroke-width="2" stroke-linejoin="round"/><text x="20" y="22" text-anchor="middle" font-size="15" font-weight="700" fill="#f3f7f6">${label}</text></svg>`;
 const stick = (label, arrows = '') => `<svg class="gx" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#10202c"/><circle cx="16" cy="16" r="9" fill="#f3f7f6"/><text x="16" y="20.8" text-anchor="middle" font-size="13" font-weight="700" fill="#10202c">${label}</text>${arrows}</svg>`;
 const ARROW = {
   up: '<path d="M16 1.5l4 4.2h-8z" fill="#ff5a24"/>', down: '<path d="M16 30.5l4-4.2h-8z" fill="#ff5a24"/>',
@@ -13,7 +14,7 @@ const dpad = (hot = '') => `<svg class="gx" viewBox="0 0 32 32"><path d="M11 2h1
 
 const XBOX = {
   a: disc('A', '#7fd35a'), b: disc('B', '#ff6d60'), x: disc('X', '#62b5ff'), y: disc('Y', '#ffd046'),
-  lt: trigger('LT'), rt: trigger('RT'),
+  lt: trigger('LT'), lb: bumper('LB', 'M2 26V18C2 11 8 7 16 7h22v19z'), rb: bumper('RB', 'M38 26V18C38 11 32 7 24 7H2v19z'),
   ls: stick('L', ARROW.up + ARROW.down + ARROW.left + ARROW.right),
   lsX: stick('L', ARROW.left + ARROW.right), lsUp: stick('L', ARROW.up), lsDown: stick('L', ARROW.down),
   rs: stick('R', ARROW.up + ARROW.down + ARROW.left + ARROW.right),
@@ -35,7 +36,8 @@ const ACTIONS = {
   noseDown: [['lsUp'], ['W']],
   noseUp: [['lsDown'], ['S']],
   look: [['rs'], ['Right mouse button']],
-  boost: [['rt'], ['Space']],
+  tabLeft: [['lb'], ['Q']],
+  tabRight: [['rb'], ['E']],
   tuck: [['lt'], ['Shift']],
   respawn: [['x'], ['X']],
   camera: [['y'], ['V']],

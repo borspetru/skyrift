@@ -57,7 +57,7 @@ const { path, rings } = buildRoute([
 ]);
 
 const DARES = [
-  { name: 'Bridge Skim', path: [at(-620, 62), at(-660, 47), at(-703, 35), at(-745, 42), at(-785, 50)] },
+  { name: 'Bridge Skim', path: [[-31.7, 266.2, -622.7], [-23.1, 248.1, -657.1], [1.4, 229.7, -701.8], [27.6, 235.2, -746.8], [40.4, 238.2, -784.3]] },
   { name: 'Under the Pillar', path: [at(-920, 44), at(-1040, 32, -50), at(-1165, 24, -66), at(-1235, 17, -26), at(PILLAR, 19.4), at(-1350, 14), at(-1410, 17), at(-1490, 34, 14), at(-1590, 60)] },
 ];
 
@@ -84,7 +84,7 @@ export default {
   rings, path,
   shortcuts: [{ name: 'The High Road', path: [at(-1410, 74), [70, 219, -1470], [94, 236, -1520], ...ACROSS.map(([z, x, r]) => over(x, z, r)), over(62, -2055, 106), over(68, -2110, 74), at(-2165, 40)] }],
   dares: DARES,
-  medals: { time: { gold: 66, silver: 86, bronze: 170 }, score: { gold: 22500, silver: 14500, bronze: 3500 } },
+  medals: { time: { gold: 68, silver: 86, bronze: 190 }, score: { gold: 24000, silver: 18000, bronze: 3500 } },
   build,
 };
 

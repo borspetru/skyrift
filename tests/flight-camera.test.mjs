@@ -13,7 +13,7 @@ const setup = (o = {}) => {
   const camera = new PerspectiveCamera(62, 16 / 9, 0.1, 1000);
   const rig = new CameraRig(camera, { getSettings: () => settings });
   const flight = new FlightModel();
-  flight.reset({ pos: [0, 500, 0], yaw: 0, speed: 40, boost: 1, ...o.start });
+  flight.reset({ pos: [0, 500, 0], yaw: 0, speed: 40, ...o.start });
   const a = createFlightState(), b = createFlightState(), view = createFlightState();
   flight.copyState(a); flight.copyState(b); flight.copyState(view);
   rig.snap(view);
@@ -58,7 +58,7 @@ test('the pilot does not jitter on screen at high speed with uneven frames', () 
 });
 
 test('the pilot stays in frame through hard manoeuvres', () => {
-  for (const mode of [{ steerX: 1 }, { steerX: -1, steerY: -1 }, { steerY: 1 }, { steerY: -1 }, { steerX: 1, boost: true }]) {
+  for (const mode of [{ steerX: 1 }, { steerX: -1, steerY: -1 }, { steerY: 1 }, { steerY: -1 }, { steerX: 1, tuck: 1 }]) {
     const s = setup();
     s.play(4, () => mode, fps(60), () => {
       const p = pilotOnScreen(s);
@@ -72,8 +72,8 @@ test('field of view: about 62 at cruise, 95 at most', () => {
   s.play(1, () => ({}), fps(60));
   assert.ok(s.camera.fov >= 61.9 && s.camera.fov < 64, `${s.camera.fov}`);
   let top = 0;
-  const f = setup({ start: { speed: 80, pitch: -78 * DEG } });
-  f.play(2.4, () => ({ steerY: -1, tuck: 1, boost: true }), fps(60), () => { top = Math.max(top, f.camera.fov); });
+  const f = setup({ start: { speed: 80, pitch: -78 * DEG, boost: 2.4 } });
+  f.play(2.4, () => ({ steerY: -1, tuck: 1 }), fps(60), () => { top = Math.max(top, f.camera.fov); });
   assert.ok(top > 91 && top <= 95, `${top}`);
 });
 

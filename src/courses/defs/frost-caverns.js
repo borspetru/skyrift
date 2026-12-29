@@ -57,7 +57,7 @@ const { path, rings } = buildRoute([
 
 const DARES = [
   // A wide gate with a low lintel: pilots differ in how far left they swing, but not in height, so the near miss is overhead
-  { name: 'Between the Columns', path: [[80, 489, -806], [70.5, 480, -860], [63, 472.6, -905], [60.4, 469, -926], [64, 466.2, -950], [81, 463, -985]] },
+  { name: 'Between the Columns', path: [[81.3, 488.7, -805.9], [71.5, 480.5, -859.8], [64.3, 472.9, -904.9], [59.3, 468.7, -925.9], [63, 465.8, -949.2], [79.9, 462.4, -985.5]] },
   { name: 'The Broken Spire', path: [[-72, 355, -1610], [-90, 347, -1648], [-112, 340, -1690], [-119, 333, -1740], [-122, 322, -1796]] },
 ];
 
@@ -83,7 +83,7 @@ export default {
   rings, path,
   shortcuts: [{ name: 'The Crevasse', path: [[81, 463, -985], ...CREVASSE.map((n) => [n.at[0], n.at[1] - 0.5, n.at[2]]), [-72, 355, -1610]] }],
   dares: DARES,
-  medals: { time: { gold: 57, silver: 85, bronze: 180 }, score: { gold: 33000, silver: 21500, bronze: 5000 } },
+  medals: { time: { gold: 67, silver: 85, bronze: 180 }, score: { gold: 31500, silver: 23000, bronze: 5000 } },
   build,
 };
 

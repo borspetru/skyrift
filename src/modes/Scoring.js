@@ -6,8 +6,7 @@ export const SCORING = {
   nearSpeed: 18,
   nearMin: 50, nearMax: 200,
   nearCooldown: 1.2, // seconds before the same obstacle can pay again
-  nearBoost: 0.1,
-  ringBoost: 0.12, boostRingBoost: 0.4,
+  ringBoost: 0.5, boostRingBoost: 1, // seconds of automatic boost
   lowDistance: 5, lowSpeed: 25, lowDelay: 0.6, lowRate: 60,
   comboMax: 10, comboTime: 5, comboDecay: 1.5,
   timeBonus: 25, // per second under the bronze time, in score attack

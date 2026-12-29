@@ -1,7 +1,7 @@
 import { h, svg } from '../dom.js';
 import { SETTINGS_SCHEMA, defaultSettings } from '../../save/settingsSchema.js';
 import { focusable } from '../FocusNav.js';
-import { footer, segmented } from './parts.js';
+import { footer, tabBar } from './parts.js';
 
 const percent = (v) => `${Math.round(v * 100)}%`;
 const levels = (...names) => (v) => names[v];
@@ -23,6 +23,7 @@ const TEXT = {
   autoResolution: ['Automatic resolution', 'Lowers sharpness for a moment instead of dropping frames.'],
   maxRenderScale: ['Render resolution', 'The sharpest the picture may get. Lower is faster.', percent],
   showFps: ['Show frame rate', 'A small frame counter in the corner while you fly.'],
+  ltMode: ['Holding LT or Shift', 'Speed up: fly normally and hold to go faster. Turn hard: always fly fast and hold to turn.', (v) => ({ speed: 'Speed up', turn: 'Turn hard' })[v]],
   sensitivity: ['Steering sensitivity', 'How strongly the glider answers the stick, mouse and keys.', (v) => `${v.toFixed(1)}\u00d7`],
   invertY: ['Invert up and down', 'Swaps which way lifts the nose.'],
   mouseSteer: ['Steer with the mouse', 'Turn off to steer with the keyboard only.'],
@@ -36,7 +37,7 @@ const TEXT = {
 // Comfort settings are repeated under Accessibility so they are easy to find.
 const TABS = [
   { id: 'graphics', label: 'Graphics', keys: ['preset', 'shadows', 'ao', 'reflections', 'volumetrics', 'motionBlur', 'motionBlurStrength', 'bloom', 'sss', 'particles', 'antialias', 'autoResolution', 'maxRenderScale', 'showFps'] },
-  { id: 'controls', label: 'Controls', keys: ['sensitivity', 'invertY', 'mouseSteer', 'rumble'] },
+  { id: 'controls', label: 'Controls', keys: ['ltMode', 'sensitivity', 'invertY', 'mouseSteer', 'rumble'] },
   { id: 'audio', label: 'Audio', keys: ['master', 'music', 'sfx'] },
   { id: 'accessibility', label: 'Accessibility', keys: ['cameraShake', 'motionBlur', 'motionBlurStrength', 'rumble', 'sensitivity'] },
 ];
@@ -94,13 +95,13 @@ export function settings(ui) {
       const pips = options.map(() => h('i'));
       const move = (d, wrap) => {
         const i = options.indexOf(save.settings[key]);
-        const next = i < 0 ? options.indexOf('high') : wrap ? (i + d) % options.length : Math.max(0, Math.min(options.length - 1, i + d));
+        const next = i < 0 ? options.indexOf('high') : wrap ? (i + d + options.length) % options.length : Math.max(0, Math.min(options.length - 1, i + d));
         return set(key, options[next]);
       };
-      const arrow = (d, text, name) => h('button.nudge', { type: 'button', tabindex: '-1', 'data-own-click': '', 'aria-label': name, onclick: () => { ui.nav.focus(el, { silent: true }); move(d); } }, text);
+      const arrow = (d, text, name) => h('button.nudge', { type: 'button', tabindex: '-1', 'data-own-click': '', 'aria-label': name, onclick: () => { ui.nav.focus(el, { silent: true }); move(d, options.length === 2); } }, text);
       control = h('span.chooser', null, arrow(-1, '\u2039', 'Lower'), h('span.pips', null, pips), arrow(1, '\u203a', 'Higher'));
-      show = (v) => { value.textContent = format(v); pips.forEach((p, i) => p.classList.toggle('is-on', i <= options.indexOf(v))); };
-      step = (dir) => move(dir === 'right' ? 1 : -1);
+      show = (v) => { value.textContent = format(v); pips.forEach((p, i) => p.classList.toggle('is-on', options.length === 2 ? i === options.indexOf(v) : i <= options.indexOf(v))); };
+      step = (dir) => move(dir === 'right' ? 1 : -1, options.length === 2); // two choices: either way flips
       on.confirm = () => move(1, true);
     }
     // Left and right always belong to the row, even at the end of its range.
@@ -165,15 +166,20 @@ export function settings(ui) {
     requestAnimationFrame(hintMore);
   }
   open('graphics');
+  const tabs = tabBar(ui, { name: 'tab', value: 'graphics', options: TABS, onchange: (id) => {
+    open(id);
+    ui.nav.focus(ui.nav.byKey(rows[0].key), { silent: true });
+  } });
 
   return {
     el: h('section.screen.scr-settings', null,
       h('div.sheet.sheet-wide', null,
         h('h2.head', null, 'Settings'),
-        segmented({ name: 'tab', value: 'graphics', options: TABS, onchange: open }),
+        tabs.el,
         list, help,
         footer({ action: 'adjust', label: 'Change' }, { action: 'back', label: 'Back', onclick: () => ui.back() }))),
     start: 'preset',
+    tab: tabs.step,
     fullscreen: () => showFullscreen(),
   };
 }

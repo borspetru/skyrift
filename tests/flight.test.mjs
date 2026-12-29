@@ -14,7 +14,6 @@ const energy = (s) => 0.5 * s.vel.lengthSq() + 20 * s.pos.y;
 const script = (t) => ({
   steerX: Math.sin(t * 1.3) * Math.cos(t * 0.37),
   steerY: Math.sin(t * 0.9 + 1) * 0.9,
-  boost: t % 5 > 4,
   tuck: t % 7 > 5 ? 1 : 0,
 });
 
@@ -31,6 +30,7 @@ function playAtFps(fps, seconds, jitter = 0) {
     while (acc >= FIXED_DT && steps < total) {
       const t = steps * FIXED_DT;
       f.copyState(a);
+      if (steps % 600 === 480) f.addBoost(1);
       f.step(FIXED_DT, inp(script(t)), wind.set(Math.sin(t) * 6, t % 6 > 5 ? 15 : 0, 0));
       f.copyState(b);
       acc -= FIXED_DT; steps++;
@@ -120,17 +120,18 @@ test('no control sequence gains energy without boost', () => {
   }
 });
 
-test('boost lasts about 2.5 s from full, pushes hard, and stays under 100 m/s', () => {
+test('a boost runs by itself for its time, pushes hard when slow and hardly at all when fast', () => {
   const f = make(30, 0, 1);
   let last = 0;
-  run(f, 4, () => ({ boost: true }), (t, s) => { if (s.boosting) last = t; });
-  near(last, 2.5, 0.05, 'duration');
-  assert.equal(f.state.boost, 0);
+  run(f, 3, undefined, (t, s) => { if (s.boosting) last = t; });
+  near(last, 1, 0.02, 'duration');
+  assert.equal(f.state.boost, 0); assert.equal(f.state.boosting, false);
+  const gain = (v) => run(make(v, 0, 0.5), 0.5).speed - run(make(v, 0, 0), 0.5).speed;
+  near(gain(30), 9.8, 1.2, 'gain at 30 m/s'); assert.ok(gain(60) < 0.1, `gain at 60 m/s: ${gain(60)}`);
+  const g = make(30, 0, 0); g.addBoost(0.5); g.addBoost(1); g.addBoost(0.5); near(g.state.boost, 1, 1e-9, 'boosts do not add up');
   let peak = 0;
-  run(make(80, -80 * DEG, 1), 3, () => ({ boost: true, tuck: 1, steerY: -1 }), (_, s) => { peak = Math.max(peak, s.speed); });
-  assert.ok(peak > 90 && peak <= 100.01, `peak ${peak}`);
-  const g = make(); g.addBoost(5); assert.equal(g.state.boost, 1); g.addBoost(-9); assert.equal(g.state.boost, 0);
-  run(g, 0.5, () => ({ boost: true })); assert.equal(g.state.boosting, false);
+  run(make(80, -80 * DEG, 3), 3, () => ({ tuck: 1, steerY: -1 }), (_, s) => { peak = Math.max(peak, s.speed); });
+  assert.ok(peak > 88 && peak <= 100.01, `peak ${peak}`);
 });
 
 test('tucking is faster but turns less', () => {
@@ -150,11 +151,18 @@ test('turn radius, climb and pull-out match the table course designers use', () 
 
 test('roll and pitch respond fast, without overshoot', () => {
   const roll = response('roll'), pitch = response('pitch');
-  assert.ok(roll.t90 < 0.3 && pitch.t90 < 0.2, `roll ${roll.t90}, pitch ${pitch.t90}`);
+  assert.ok(roll.t90 < 0.3 && pitch.t90 < 0.21, `roll ${roll.t90}, pitch ${pitch.t90}`);
   assert.ok(roll.overshoot < 0.02 && pitch.overshoot < 0.02);
   const f = make(40);
   run(f, 1, () => ({ steerX: 1 })); run(f, 0.8);
   assert.ok(Math.abs(f.state.roll) < 0.02, 'wings level again after release');
+});
+
+test('weight: a hard bank costs height, and the path drifts on before it follows the nose', () => {
+  const level = run(make(45), 3, () => ({ steerY: 0 })), turning = run(make(45), 3, () => ({ steerX: 1 }));
+  assert.ok(turning.vel.y < level.vel.y - 0.5, `sink ${-turning.vel.y} in a bank, ${-level.vel.y} level`);
+  const s = run(make(45), 0.6, () => ({ steerX: 1 })), heading = Math.atan2(-s.vel.x, -s.vel.z);
+  assert.ok(s.yaw < heading - 0.05 && s.yaw > heading - 0.3, `nose ${s.yaw}, path ${heading}`);
 });
 
 test('left and right are mirror images', () => {
@@ -189,4 +197,4 @@ test('bad input values are ignored', () => {
 });
 
 // speed, turn radius, max climb, pull-out height: copied from the comment in FlightModel.js
-const DESIGN_TABLE = [[30, 23.5, 14.4, 28.4], [50, 45.4, 39.4, 46.1], [80, 87.2, 78.2, 73.6]];
+const DESIGN_TABLE = [[30, 23.5, 14.4, 29.9], [50, 45.4, 39.4, 48.1], [80, 87.2, 78.2, 76.3]];

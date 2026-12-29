@@ -16,14 +16,13 @@ STARTING
 THE IDEA
   You have no engine. Dive to gain speed, pull up to turn that speed into
   height. Fly too slowly and you stall: lower your nose to recover.
-  Flying close to things without touching them refills your boost.
+  Every ring gives you a burst of speed by itself. Purple rings push hardest.
 
 
 CONTROLS
                           Xbox controller         Keyboard and mouse
   Steer                   Left stick              Mouse, or WASD / arrows
-  Look around             Right stick             Hold the mouse wheel and move
-  Boost                   RT                      Space
+  Look around             Right stick             Hold right button and move
   Tuck (faster, narrower) LT                      Shift
   Change camera           Y                       V
   Back to checkpoint      X                       X
@@ -31,6 +30,11 @@ CONTROLS
   Pause                   Menu                    Esc
 
   Menus: stick or D-pad to move, A to choose, B to go back.
+         LB and RB (Q and E) switch the tabs at the top of a screen.
+
+  Would you rather fly fast all the time and hold LT to turn hard? Set
+  "Holding LT or Shift" to "Turn hard" in Settings > Controls.
+
   Pulling the stick back lifts your nose. If that feels wrong, turn on
   "Invert up and down" in Settings > Controls.
 
@@ -53,11 +57,11 @@ COURSES AND MEDALS
 
                     TIME                      SCORE
                     Gold   Silver  Bronze     Gold    Silver  Bronze
-  1 Cloud Gardens   1:00   1:20    2:30       24000   15500   3000
-  2 Red Canyon      1:06   1:26    2:50       22500   14500   3500
-  3 Neon City       1:06   1:32    2:48       26500   17000   5500
-  4 Frost Caverns   0:57   1:25    3:00       33000   21500   5000
-  5 Storm Spire     1:39   1:57    3:28       27500   21500   4500
+  1 Cloud Gardens   1:03   1:18    2:30       27000   16500   3000
+  2 Red Canyon      1:08   1:26    3:10       24000   18000   3500
+  3 Neon City       1:15   1:32    2:48       27000   20500   5500
+  4 Frost Caverns   1:07   1:25    3:00       31500   23000   5000
+  5 Storm Spire     1:36   1:58    3:55       28500   24000   4500
 
   Every course has one risky shortcut. The way in is marked by a ring that
   looks different from the others.
@@ -66,7 +70,7 @@ COURSES AND MEDALS
 TIPS
   - Fly wide of corners early. Turning hard costs speed.
   - Tuck in a straight dive, then open up before you need to turn.
-  - Save boost for climbs and long straights.
+  - Line up with the next ring before you enter this one: it will push you.
   - In Red Canyon, rising dust shows warm air that lifts you.
   - In Frost Caverns, a glowing circle on the floor shows where an icicle
     will land.

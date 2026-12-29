@@ -1,4 +1,4 @@
-// node tests/play.mjs [courseId] [--mode time|score] [--profile fast|clean|sloppy] [--unlock] [--quick] [--noshots] [--seconds N] [--fps] [--menus] [--url U --pilot bundle.js]
+// node tests/play.mjs [courseId] [--mode time|score] [--profile fast|clean|sloppy] [--unlock] [--quick] [--noshots] [--seconds N] [--fps] [--menus] [--lt turn] [--url U --pilot bundle.js]
 // --fps waits until no other test browser is open; combine with --noshots, because taking screenshots causes hitches.
 // Plays the real game from the title screen to the results, using only a simulated Xbox controller.
 import fs from 'node:fs';
@@ -40,7 +40,7 @@ try {
   await shot('menu');
 
   if (!args.includes('--menus')) {
-    await page.evaluate((c, m) => { window.__skyrift.save.tutorialDone = true; window.__skyrift.bus.emit('cmd:play', { courseId: c, mode: m }); }, courseId, mode);
+    await page.evaluate((c, m, lt) => { window.__skyrift.save.tutorialDone = true; if (lt) window.__skyrift.save.setSetting('ltMode', lt); window.__skyrift.bus.emit('cmd:play', { courseId: c, mode: m }); }, courseId, mode, opt('lt', null));
     const t1 = Date.now();
     await page.waitForFunction(() => ['playing', 'error'].includes(window.__skyrift.state), { timeout: 90000 });
     console.log(`course loaded in ${((Date.now() - t1) / 1000).toFixed(1)} s`);
@@ -69,7 +69,7 @@ try {
         if (!input) return;
         const m = Math.min(1, Math.hypot(input.steerX, input.steerY)), k = m > 1e-3 ? inverse(m) / Math.hypot(input.steerX, input.steerY) : 0;
         window.__pad.axes[0] = input.steerX * k; window.__pad.axes[1] = input.steerY * k;
-        window.__press(7, input.boost ? 1 : 0); window.__press(6, input.tuck);
+        window.__press(6, g.save.settings.ltMode === 'turn' ? 1 - input.tuck : input.tuck);
       };
     }, profile, bundle);
     const times = args.includes('--noshots') ? [] : args.includes('--quick') ? [2] : [2, 10, 20, 32, 44, 56, 68];

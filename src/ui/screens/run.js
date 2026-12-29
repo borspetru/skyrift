@@ -8,7 +8,8 @@ import { targets } from './courses.js';
 
 const TIPS = [
   'Speed is height you have already spent. Dive early, climb late.',
-  'Near misses refill your boost. The closer the pass, the more you get.',
+  'Every ring gives you a burst of speed. Be lined up for the next one before you go through.',
+  'Near misses build your combo in Score Attack. The closer the pass, the more you get.',
   'Tuck before a tight gap, not inside it.',
   'Your ghost shows your best run. Beat it at the corners, not on the straights.',
   'Stalling? Point your nose down for a second and let the speed come back.',

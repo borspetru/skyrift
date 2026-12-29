@@ -16,7 +16,7 @@ import { PROFILES, SimulatedPlayer } from './autopilot-pilot.mjs';
 
 const MAX_TIME = 400;
 
-const NEUTRAL = Object.freeze({ steerX: 0, steerY: 0, boost: false, tuck: 0, lookX: 0, lookY: 0 });
+const NEUTRAL = Object.freeze({ steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 });
 
 /** One run. Returns { finished, time, score, crashes, respawns, rings, minClearance, topSpeed, crashSites, splits }. */
 export function flyCourse(course, { mode = 'time', profile = 'clean', shortcut = false, seed = 1, line = null, outro = 0 } = {}) {
@@ -147,7 +147,7 @@ async function main() {
     const bad = checkRespawns(course);
     console.log(`  respawns: ${bad.length ? `UNSAFE at rings ${bad}` : 'all safe'}`);
 
-    const must = [['clean', false], ['fast', false], ...(course.shortcuts.length ? [['clean', true], ['fast', true]] : [])].filter(([, s]) => !flag('shortcut') || s);
+    const must = [['clean', false], ['fast', false], ['swapped', false], ...(course.shortcuts.length ? [['clean', true], ['fast', true], ['swapped', true]] : [])].filter(([, s]) => !flag('shortcut') || s);
     const res = {};
     for (const [profile, shortcut] of must) {
       const r = flyCourse(course, { mode, profile, shortcut });
@@ -192,8 +192,8 @@ async function main() {
       console.log(`  suggested score medals: gold ${round(best.score * 0.85)}  silver ${round(res.clean.score * 0.9)}  bronze ${round(pct(scores, 0.25) * 0.9)}`);
     }
     if (res.clean && mode === 'time') {
-      const bestFast = Math.min(res.fast?.time ?? Infinity, res['fast+shortcut']?.time ?? Infinity, res['fast+dares']?.crashes ? Infinity : res['fast+dares']?.time ?? Infinity);
-      console.log(`  suggested time medals: gold ${Math.ceil(bestFast * 1.14)}  silver ${Math.ceil(Math.max(res.clean.time * 1.02, bestFast * 1.3))}  bronze ${Math.ceil(Math.max(pct(times, 0.8), res.clean.time * 1.25))}`);
+      const bestFast = Math.min(res.fast?.time ?? Infinity, res['fast+shortcut']?.time ?? Infinity, res.swapped?.time ?? Infinity, res['swapped+shortcut']?.time ?? Infinity, res['fast+dares']?.crashes ? Infinity : res['fast+dares']?.time ?? Infinity);
+      console.log(`  suggested time medals: gold ${Math.ceil(bestFast * 1.08)}  silver ${Math.ceil(Math.max(res.clean.time * 1.02, bestFast * 1.3))}  bronze ${Math.ceil(Math.max(pct(times, 0.8), res.clean.time * 1.25))}`);
     }
     course.dispose();
   }

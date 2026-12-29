@@ -69,7 +69,7 @@ export function welcome(ui) {
     el: h('section.screen.scr-title', null,
       h('div.sheet', null,
         h('h2.head', null, 'First flight?'),
-        h('p.lead', null, 'You have no engine, only height. Learn to dive, climb, boost and tuck in about a minute.'),
+        h('p.lead', null, 'You have no engine, only height. Learn to dive, climb and use your wings in about a minute.'),
         h('nav.menu', null,
           menuItem(ui, { key: 'tutorial', label: 'Fly the training run', main: true, onconfirm: () => ui.bus.emit('cmd:tutorial') }),
           menuItem(ui, { key: 'skip', label: 'Skip to the courses', onconfirm: () => { ui.save.tutorialDone = true; ui.replace('courses'); } })),

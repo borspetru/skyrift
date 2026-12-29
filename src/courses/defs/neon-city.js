@@ -43,8 +43,8 @@ const SHORTCUT = [[838, 294, -1040], [840, 284, -1110], [840, 274, -1190], [840,
 /** Optional tight lines. Each scrapes past one thing and catches a slipstream. */
 const DARES = [
   { name: 'Behind the sign', slip: 34, path: [[0, 483, -440], [8, 476, -478], [18.6, 468.5, -520], [18.8, 463.5, -548], [12.5, 460.5, -572], [4, 459, -590]] },
-  { name: 'The Hoop', slip: 34, path: [[430, 373, -840], [466, 366, -848], [504, 356.6, -862.6], [544, 352, -853], [580, 348, -842]] },
-  { name: 'Under the rails', slip: 34, path: [[300, 149, -1680], [266, 139, -1698], [231, 133.5, -1713.4], [194, 130, -1705], [160, 128, -1690]] },
+  { name: 'The Hoop', slip: 34, path: [[428.4, 373.8, -838.8], [466.5, 364.6, -848.4], [506.3, 355.2, -861.1], [544, 352.2, -853.3], [579, 348.4, -840]] },
+  { name: 'Under the rails', slip: 34, path: [[299.4, 149.9, -1680.7], [268.3, 137.1, -1696.1], [227.8, 134.3, -1712.6], [194.2, 129.1, -1705.6], [161.9, 127.2, -1688.8]] },
 ];
 
 export default {
@@ -69,7 +69,7 @@ export default {
   rings, path,
   shortcuts: [{ name: 'Through the Lantern', path: SHORTCUT }],
   dares: DARES,
-  medals: { time: { gold: 66, silver: 92, bronze: 168 }, score: { gold: 26500, silver: 17000, bronze: 5500 } },
+  medals: { time: { gold: 75, silver: 92, bronze: 168 }, score: { gold: 27000, silver: 20500, bronze: 5500 } },
   build,
 };
 

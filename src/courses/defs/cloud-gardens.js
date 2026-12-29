@@ -46,11 +46,11 @@ const { path, rings } = buildRoute([
   [2, 115, -1960], [4, 114, -2070], [20, 108, -2230],
 ]);
 
-/** Optional tight lines beside the safe one. Each scrapes past one thing, for a near miss: boost, points and bragging rights. */
+/** Optional tight lines beside the safe one. Each scrapes past one thing, for a near miss: points and bragging rights. */
 const DARES = [
   { name: 'Meadow Gate', slip: 34, path: [[480, 447, -592], [508, 440, -581], [536, 432.5, -571], [568, 431, -585], [622, 419, -628]] },
-  { name: 'The Keyhole', slip: 34, path: [[698, 364, -748], [685, 354, -782], [672.5, 341, -830], [683, 329, -864], [697, 322, -888]] },
-  { name: 'The Needle', slip: 38, path: [[290, 189, -1412], [250, 182, -1408], [198.8, 174.5, -1414.5], [174, 169.5, -1444], [148, 164, -1490]] },
+  { name: 'The Keyhole', slip: 34, path: [[696.8, 364.4, -746.6], [685.3, 354.2, -781.2], [672.2, 341.2, -831.4], [681.2, 328.7, -864], [695, 322.2, -888.2]] },
+  { name: 'The Needle', slip: 38, path: [[290, 188.5, -1412.9], [251.7, 181.3, -1406.8], [197.6, 175.1, -1415.2], [173.5, 170.4, -1444.6], [148.7, 162.8, -1490.6]] },
 ];
 
 export default {
@@ -74,7 +74,7 @@ export default {
   rings, path,
   shortcuts: [{ name: 'Through Hollow Rock', path: [[701.5, 321, -893], [702, 314, -935], ...TUNNEL, [726, 266, -1225]] }],
   dares: DARES,
-  medals: { time: { gold: 60, silver: 80, bronze: 150 }, score: { gold: 24000, silver: 15500, bronze: 3000 } },
+  medals: { time: { gold: 63, silver: 78, bronze: 150 }, score: { gold: 27000, silver: 16500, bronze: 3000 } },
   build,
 };
 

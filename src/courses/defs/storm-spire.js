@@ -55,7 +55,7 @@ const SHORTCUT = [[-240, 692, 154], [-242, 683, 95], [-241, 674, 40], [-240, 664
 
 /** Optional tight lines: a hoop on a boom each, with a slipstream behind it. */
 const DARES = [
-  { name: 'The Eyelet', slip: 34, path: [[140, 913, 200], [150, 905, 160], [156.8, 893.6, 115.6], [180, 888.5, 70], [200, 884, 30]] },
+  { name: 'The Eyelet', slip: 34, path: [[139.3, 913.3, 201.8], [150.4, 905.8, 161.1], [155.9, 892.7, 114.2], [178.1, 887.9, 71.6], [199.8, 883.1, 31.1]] },
   { name: 'The Needle', slip: 34, path: [[130, 416, -300], [98, 411, -326], [63, 399.7, -341.9], [26, 396, -338], [-10, 390, -330]] },
 ];
 
@@ -80,7 +80,7 @@ export default {
   rings, path,
   shortcuts: [{ name: 'Through the Engine House', path: SHORTCUT }],
   dares: DARES,
-  medals: { time: { gold: 99, silver: 117, bronze: 208 }, score: { gold: 27500, silver: 21500, bronze: 4500 } },
+  medals: { time: { gold: 96, silver: 118, bronze: 235 }, score: { gold: 28500, silver: 24000, bronze: 4500 } },
   build,
 };
 

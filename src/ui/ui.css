@@ -74,6 +74,7 @@ html { font-size: clamp(11.5px, min(calc(100vw / 120), calc(100vh / 67.5)), 48px
 .gl, .gl-x, .gl-k { display: inline-flex; align-items: center; gap: .25rem; }
 .gx { width: 2rem; height: 2rem; font-family: var(--display); }
 .gx-wide { width: 2.5rem; }
+.gx-bumper { width: 3.6rem; height: 2.07rem; }
 [data-device="xbox"] .gl .gl-k, [data-device="keyboard"] .gl .gl-x { display: none; }
 kbd { font: 600 1rem/1 var(--display); min-width: 1.9rem; padding: .42rem .5rem; text-align: center; background: #fff; color: var(--ink); border: .1rem solid var(--ink); border-bottom-width: .24rem; border-radius: .3rem; }
 
@@ -81,7 +82,8 @@ kbd { font: 600 1rem/1 var(--display); min-width: 1.9rem; padding: .42rem .5rem;
 .segs { display: flex; gap: .3rem; }
 .seg { position: relative; font-size: 1.35rem; font-weight: 600; padding: .5rem 1.5rem; color: var(--ink-2); box-shadow: inset 0 -.18rem 0 var(--line); }
 .seg.is-chosen { color: var(--ink); box-shadow: inset 0 -.32rem 0 var(--ink); }
-.seg.is-focus { background: var(--signal); color: var(--ink); box-shadow: inset 0 -.32rem 0 var(--ink); }
+.seg:hover { color: var(--ink); }
+.seg-key { display: inline-flex; align-items: center; padding: 0 .5rem; }
 
 /* ---------- courses ---------- */
 .scr-courses { background: var(--chalk); padding: 3rem max(4rem, calc(50vw - 58rem)) 2.4rem; display: flex; flex-direction: column; animation: fade .25s; }
@@ -250,7 +252,7 @@ kbd { font: 600 1rem/1 var(--display); min-width: 1.9rem; padding: .42rem .5rem;
 .unit { font-size: 1.25rem; opacity: .9; margin-left: .4rem; }
 .track { height: .35rem; background: rgba(243, 247, 246, .25); overflow: hidden; }
 .hud .track .fill, .gauge .fill { background: var(--chalk); will-change: transform; }
-.hud-tl, .hud-tr, .hud-bl, .hud-br, .hud-tc, .hud-boost, .hud-fps { position: absolute; }
+.hud-tl, .hud-tr, .hud-bl, .hud-br, .hud-tc, .hud-fps { position: absolute; }
 .hud-tl { left: 2.6rem; top: 2.4rem; width: 13rem; padding: .7rem 1.6rem .9rem 1.1rem; clip-path: polygon(0 0, 100% 0, calc(100% - 1.200rem) 100%, 0 100%); contain: strict; height: 6.300rem; }
 .hud-rings { font-size: 2.5rem; font-weight: 700; line-height: 1.1; display: flex; gap: .25rem; height: 2.8rem; }
 .hud-tl .track { width: 9.4rem; margin-top: .15rem; }
@@ -278,13 +280,9 @@ kbd { font: 600 1rem/1 var(--display); min-width: 1.9rem; padding: .42rem .5rem;
 .hud-big { font-size: 4.4rem; font-weight: 700; line-height: 1.1; min-width: 1.75em; text-align: right; }
 .hud-mid { font-size: 2.5rem; font-weight: 700; line-height: 1.1; flex: 1; text-align: right; }
 .gauge { position: relative; height: .8rem; background: rgba(243, 247, 246, .25); margin-top: .1rem; }
-.gauge-ticks, .boost-cuts { position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(12.5% - .2rem), #14242f calc(12.5% - .2rem) 12.5%); }
+.gauge-ticks { position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 calc(12.5% - .2rem), #14242f calc(12.5% - .2rem) 12.5%); }
 .hud-br { right: 2.6rem; bottom: 2.4rem; width: 12.500rem; height: 5.4rem; padding: .6rem 1.1rem .6rem 2.200rem; text-align: right; clip-path: polygon(1.200rem 0, 100% 0, 100% 100%, 0 100%); contain: strict; }
-.hud-boost { left: 50%; bottom: 2.4rem; margin-left: -17rem; width: 34rem; height: 3.4rem; padding: 0 2rem; display: flex; align-items: center; gap: .8rem; clip-path: polygon(1.200rem 0, calc(100% - 1.200rem) 0, 100% 100%, 0 100%); }
-.boost-track { position: relative; flex: 1; height: 1.2rem; background: rgba(243, 247, 246, .22); transform: skewX(-20deg); overflow: hidden; }
-.boost-track .fill { will-change: transform; }
-.hud-boost.is-boosting .fill { background: #ffd9a6; }
-.hud-boost.is-low .boost-track { box-shadow: 0 0 0 .15rem var(--behind); }
+.hud-bl.is-boosting .fill { background: #ffd9a6; }
 .hud-fps { left: 2.6rem; top: 9.6rem; display: none; font-size: 1.15rem; background: rgba(10, 26, 38, .74); padding: .1rem .7rem; }
 .hud-fps.is-on { display: block; }
 .hud-stall { position: absolute; left: 50%; top: 61%; transform: translateX(-50%); padding: .5rem 2rem; text-align: center; background: var(--ink); border: solid var(--signal); border-width: .35rem 0; display: none; }

@@ -14,7 +14,7 @@ import { Scoring, SCORING, medalFor, splitAgainst } from '../src/modes/Scoring.j
 import { encodeGhost, decodeGhost } from '../src/save/ghostCodec.js';
 
 const V = (x, y, z) => new Vector3(x, y, z);
-const NEUTRAL = { steerX: 0, steerY: 0, boost: false, tuck: 0, lookX: 0, lookY: 0 };
+const NEUTRAL = { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 };
 
 /** A straight glide with three rings; `extra` can add obstacles. */
 const testDef = (build = () => {}) => {
@@ -76,7 +76,21 @@ test('a hands-off glide collects every ring in order and finishes', async () => 
   const r = events.at(-1)[1].result;
   assert.equal(r.crashes, 0); assert.equal(r.splits.length, 3); assert.equal(r.time, r.splits[2]);
   assert.equal(r.medal, medalFor(testDef().medals, 'time', r.time, 0));
-  assert.ok(s.flight.state.boost > 0.9, 'rings refill boost');
+});
+
+test('rings boost by themselves: harder through a boost ring, not at the finish, and never without a ring', async () => {
+  const { session: s, events } = await makeSession();
+  let before = 0, on = 0; const gains = [];
+  fly(s, 3.001); assert.equal(s.flight.state.boosting, false, 'no boost at the start');
+  while (s.state === 'running') {
+    const ring = s.ringIndex; before = s.flight.state.speed;
+    s.step(FIXED_DT, NEUTRAL);
+    if (s.ringIndex !== ring && ring < 2) { let top = 0; for (let i = 0; i < 1.2 / FIXED_DT; i++) { s.step(FIXED_DT, NEUTRAL); top = Math.max(top, s.flight.state.speed); if (s.flight.state.boosting) on++; } gains.push(top - before); }
+  }
+  assert.ok(gains[0] > 6 && gains[1] > gains[0] + 4, `${gains}`);
+  assert.ok(Math.abs(on * FIXED_DT - (SCORING.ringBoost + SCORING.boostRingBoost)) < 0.03, `${on * FIXED_DT}`);
+  assert.deepEqual(events.filter((e) => e[0] === 'flight:boost').map((e) => e[1].on), [true, false, true, false]);
+  assert.equal(s.flight.state.boosting, false);
 });
 
 test('time mode: a missed ring stays the target; score mode: it is skipped', async () => {
@@ -104,6 +118,16 @@ test('crash: respawn within 1 s at the checkpoint while time keeps running', asy
   assert.ok(events.find((e) => e[0] === 'run:crash')[1].speed > 25);
 });
 
+test('a crash spins the body over the side that hit, faster at speed, and slows with every bounce', async () => {
+  const { session: s } = await makeSession('time', wall(-180));
+  fly(s, 30, NEUTRAL, 'crashed');
+  const spin = s.spin.length(), before = s.flight.state.quat.clone();
+  assert.ok(spin >= 3 && spin <= 13, `${spin} rad/s`);
+  fly(s, 0.3);
+  assert.ok(before.angleTo(s.flight.state.quat) > 0.4 && Math.abs(s.flight.state.quat.length() - 1) < 1e-6);
+  assert.ok(s.spin.length() <= spin + 1e-9);
+});
+
 test('falling out of the course counts as a crash', async () => {
   const { session: s } = await makeSession();
   fly(s, 30, () => ({ ...NEUTRAL, steerY: -1, tuck: 1 }), 'crashed');
@@ -118,7 +142,7 @@ test('practice: never crashes, never ends up inside a wall, no clock', async () 
   s.respawn(); assert.equal(s.flight.state.pos.z, 0);
 });
 
-test('near miss: one per pass, not while crashing, pays boost and points', () => {
+test('near miss: one per pass, not while crashing, pays points', () => {
   const s = new Scoring();
   let n = 0;
   const pass = (t0, id) => { for (let i = -60; i <= 60; i++) if (s.step(FIXED_DT, t0 + i * FIXED_DT, Math.abs(i) * 0.08 + 0.5, id, 40)) n++; };
@@ -188,7 +212,7 @@ test('best run gives splits and a ghost; result reports previous best', async ()
   const a = await makeSession('time', undefined, store); fly(a.session, 30);
   assert.equal(a.session.result.best, true); assert.equal(a.session.result.previousBest, null);
   const t0 = store.best.time;
-  a.session.restart(); fly(a.session, 30, (s) => ({ ...NEUTRAL, boost: s.t > 0.2 && s.t < 0.6 }));
+  a.session.restart(); fly(a.session, 30, (s) => ({ ...NEUTRAL, tuck: s.t > 0.2 ? 0.6 : 0 }));
   const splits = a.events.filter((e) => e[0] === 'run:ring').slice(3).map((e) => e[1].split);
   assert.ok(splits.every((x) => x < 0), `${splits}`); assert.equal(a.session.result.previousBest, t0);
   assert.ok(a.session.ghost.sample(1));
@@ -213,7 +237,7 @@ test('wind zones push only inside, and fade in at the edge', async () => {
 });
 
 test('deterministic: the same inputs give bit-identical runs, also after a restart', async () => {
-  const input = (s) => ({ ...NEUTRAL, steerX: Math.sin(s.t * 2) * 0.1, steerY: Math.sin(s.t * 3) * 0.1, boost: s.t % 3 < 0.5 });
+  const input = (s) => ({ ...NEUTRAL, steerX: Math.sin(s.t * 2) * 0.1, steerY: Math.sin(s.t * 3) * 0.1, tuck: s.t % 3 < 0.5 ? 1 : 0 });
   const sig = (s) => JSON.stringify([s.t, s.flight.state.pos.toArray(), s.flight.state.vel.toArray(), s.scoring.points, s.ringIndex, s.crashes]);
   const build = (ctx) => { wall(-330)(ctx); ctx.addMover({ shape: { type: 'sphere', radius: 3 }, pose: (t, p, q) => { p.set(Math.sin(t) * 6, 290, -90); q.identity(); } }); };
   const a = await makeSession('time', build), b = await makeSession('time', build);

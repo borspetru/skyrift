@@ -14,7 +14,7 @@ import { loading, pause, results } from './screens/run.js';
 
 /**
  * A screen is a function (ui, data) returning
- * { el, start: key to focus, back?(), leave?(), progress?(p, label), fullscreen?(on), guard?: seconds to ignore input }.
+ * { el, start: key to focus, back?(), leave?(), tab?(dir), progress?(p, label), fullscreen?(on), guard?: seconds to ignore input }.
  */
 const SCREENS = { title, welcome, quit, closed, courses, customise, settings, howto, credits, loading, pause, results, error };
 /** Where Back goes when the screen was opened directly by the game. */
@@ -58,6 +58,7 @@ export class UI {
     const ready = () => performance.now() >= this.guardUntil;
     bus.on('ui:nav', ({ dir }) => { if (!this.noticeOpen) this.nav.move(dir); });
     bus.on('ui:confirm', () => { if (ready()) this.#confirm(); });
+    bus.on('ui:tab', ({ dir }) => { if (ready() && !this.noticeOpen) this.screen?.tab?.(dir); });
     bus.on('ui:back', () => { if (ready() && !this.fullscreen.takesEscape) this.back(); });
     bus.on('input:device', (e) => this.#onDevice(e));
     bus.on('flight:boost', ({ on }) => this.hud.setBoosting(on));

@@ -4,7 +4,7 @@ import { checkIcon, lockIcon, medal, MEDAL_NAMES, poster } from '../art.js';
 import { courseInfo, MODE_INFO, unlockText } from '../courseInfo.js';
 import { medalRank, TIERS } from '../../save/catalog.js';
 import { focusable } from '../FocusNav.js';
-import { footer, segmented } from './parts.js';
+import { footer, tabBar } from './parts.js';
 
 /** Medal targets for a mode, best first, with a tick on those already earned. */
 export function targets(courseId, mode, earned) {
@@ -53,13 +53,15 @@ export function courses(ui) {
   }
   describe();
 
+  const tabs = tabBar(ui, { name: 'mode', value: mode, options: MODES.map((id) => ({ id, label: MODE_INFO[id].name })),
+    onchange: (id) => { mode = id; save.setLast(chosen, mode); describe(); } });
+
   return {
     el: h('section.screen.scr-courses', null,
-      h('header.bar', null, h('h2.head', null, 'Choose a course'),
-        segmented({ name: 'mode', value: mode, options: MODES.map((id) => ({ id, label: MODE_INFO[id].name })),
-          onchange: (id) => { mode = id; save.setLast(chosen, mode); describe(); } })),
+      h('header.bar', null, h('h2.head', null, 'Choose a course'), tabs.el),
       h('div.cards', { 'data-group': 'remember' }, cards), detail,
-      footer({ action: 'confirm', label: 'Fly' }, { action: 'back', label: 'Back', onclick: () => ui.back() }, { action: 'move', label: 'Choose a course, or go up to change mode' })),
+      footer({ action: 'confirm', label: 'Fly' }, { action: 'back', label: 'Back', onclick: () => ui.back() }, { action: 'move', label: 'Choose a course' })),
     start: chosen,
+    tab: tabs.step,
   };
 }

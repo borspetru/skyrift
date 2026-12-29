@@ -58,7 +58,7 @@ const ALIAS = { boot: 'loading', score: 'results', fail: 'results', last: 'resul
 
 const camera = new PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 5000);
 const hud = {
-  mode: 'score', state: 'running', countdown: 0, time: 83.456, ringIndex: 7, ringTotal: 24, speed: 52, altitude: 412, boost: 0.62,
+  mode: 'score', state: 'running', countdown: 0, time: 83.456, ringIndex: 7, ringTotal: 24, speed: 52, altitude: 412,
   split: -0.42, score: 12480, combo: 4, comboTimer: 0.6, nextRing: new Vector3(20, 8, -160), stalled: false,
 };
 const RING_AT = { ahead: [20, 8, -160], right: [200, 10, -60], behind: [30, -20, 120], above: [0, 200, -40], left: [-300, 0, -10], below: [4, -160, -30] };

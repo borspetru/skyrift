@@ -51,13 +51,14 @@ export function shapeStick(x, y, out, dead = DEAD_ZONE, sensitivity = 1) {
 
 const KEY = {
   left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'],
-  boost: ['Space'], tuck: ['ShiftLeft', 'ShiftRight'],
+  tuck: ['ShiftLeft', 'ShiftRight'],
 };
 const GAME_KEYS = { KeyV: 'input:camera', KeyX: 'input:respawn', KeyR: 'input:restart', Escape: 'input:pause' };
 const NAV_KEYS = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right',
 };
-const USED_KEYS = new Set([...Object.values(KEY).flat(), ...Object.keys(GAME_KEYS), 'Enter', 'NumpadEnter', 'Backspace']);
+const TAB_KEYS = { KeyQ: -1, KeyE: 1 };
+const USED_KEYS = new Set([...Object.values(KEY).flat(), ...Object.keys(GAME_KEYS), ...Object.keys(TAB_KEYS), 'Enter', 'NumpadEnter', 'Backspace', 'Space']);
 const isTextField = (el) => !!el && (el.isContentEditable || el.tagName === 'TEXTAREA' ||
   (el.tagName === 'INPUT' && /^(text|search|number|email|url|password|)$/.test(el.type)));
 
@@ -87,7 +88,7 @@ export class InputManager {
 
   constructor({ bus, element, getSettings }) {
     this.#bus = bus; this.#element = element; this.#getSettings = getSettings;
-    this.state = { steerX: 0, steerY: 0, boost: false, tuck: 0, lookX: 0, lookY: 0 };
+    this.state = { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 };
     this.device = 'keyboard';
     this.connected = false;
 
@@ -136,7 +137,7 @@ export class InputManager {
 
   #clearState() {
     const s = this.state;
-    s.steerX = 0; s.steerY = 0; s.boost = false; s.tuck = 0; s.lookX = 0; s.lookY = 0;
+    s.steerX = 0; s.steerY = 0; s.tuck = 0; s.lookX = 0; s.lookY = 0;
   }
 
   #updateState() {
@@ -148,7 +149,6 @@ export class InputManager {
       shapeStick(axes[2] || 0, axes[3] || 0, this.#look, LOOK_DEAD_ZONE);
       s.steerX = this.#stick.x; s.steerY = this.#stick.y * invert;
       s.lookX = this.#look.x; s.lookY = -this.#look.y;
-      s.boost = this.#down(PAD.RT);
       const lt = this.#blocked[PAD.LT] ? 0 : valueOf(buttons[PAD.LT]);
       s.tuck = clamp((lt - TRIGGER_DEAD_ZONE) / (0.95 - TRIGGER_DEAD_ZONE), 0, 1);
     } else {
@@ -156,9 +156,10 @@ export class InputManager {
       s.steerX = clamp(this.#keySteer.x + (mouse ? this.#mouse.x : 0), -1, 1);
       s.steerY = clamp(this.#keySteer.y + (mouse ? this.#mouse.y : 0), -1, 1) * invert;
       s.lookX = this.#mouseLook.x; s.lookY = -this.#mouseLook.y;
-      s.boost = this.#anyKey(KEY.boost) || (this.#locked && (this.#mouseButtons & 1) !== 0);
       s.tuck = this.#keyTuck;
     }
+    // Swapped: wings stay folded for speed, and holding LT or Shift opens them to turn.
+    if (settings.ltMode === 'turn') s.tuck = 1 - s.tuck;
   }
 
   // --- Gamepad ----------------------------------------------------------------------------------------------------
@@ -245,6 +246,7 @@ export class InputManager {
       else if (button === PAD.MENU) this.#pause();
     } else if (button === PAD.A) this.#bus.emit('ui:confirm');
     else if (button === PAD.B) this.#bus.emit('ui:back');
+    else if (button === PAD.LB || button === PAD.RB) this.#bus.emit('ui:tab', { dir: button === PAD.LB ? -1 : 1 });
     // The Menu button also closes the pause screen it opened.
     else if (button === PAD.MENU && this.#pausedByPlayer) this.#bus.emit('ui:back');
   }
@@ -349,6 +351,7 @@ export class InputManager {
       else if (!this.#locked && this.#lockWait === 0) this.#requestPointer();
     } else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') this.#bus.emit('ui:confirm');
     else if (e.code === 'Escape' || e.code === 'Backspace') this.#bus.emit('ui:back');
+    else if (TAB_KEYS[e.code]) this.#bus.emit('ui:tab', { dir: TAB_KEYS[e.code] });
   }
 
   #keyUp(e) {

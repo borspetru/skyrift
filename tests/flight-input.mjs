@@ -33,7 +33,7 @@ try {
   const test = async (name, fn) => {
     try {
       // Every test starts unplugged, in the game, with nothing held.
-      await go('sim.bus.quiet = true; window.fake = null; settings.invertY = false; settings.sensitivity = 1; settings.rumble = 1; settings.mouseSteer = false; input.setContext("menu"); step(0.2); input.setContext("game"); step(0.2); rumbles.length = 0;');
+      await go('sim.bus.quiet = true; window.fake = null; settings.invertY = false; settings.sensitivity = 1; settings.rumble = 1; settings.mouseSteer = false; settings.ltMode = "speed"; input.setContext("menu"); step(0.2); input.setContext("game"); step(0.2); rumbles.length = 0;');
       await fn(); passed++; console.log(`ok   ${name}`);
     } catch (err) { failed++; console.log(`FAIL ${name}\n     ${err.message.split('\n').slice(0, 8).join('\n     ')}`); }
   };
@@ -57,13 +57,15 @@ try {
 
   await test('triggers, look stick and action buttons', async () => {
     const r = await go(`plug(); press(9, 0); press(3); step(); press(3, 0); step(); const wake = names(); events.length = 0;
-      press(7, 0.2); step(); const light = input.state.boost; press(7, 0.5); step(); const on = input.state.boost; press(7, 0.3); step(); const holds = input.state.boost; press(7, 0.1); step(); const off = input.state.boost;
+      press(7); step(0.5); const rt = { ...input.state }; press(7, 0); step();
       press(6, 0.04); step(); const t0 = input.state.tuck; press(6, 0.5); step(); const t1 = input.state.tuck; press(6, 1); step(); const t2 = input.state.tuck; press(6, 0);
       axes(0, 0, 1, -1); step(); const look = [input.state.lookX, input.state.lookY]; axes(0, 0, 0, 0);
       for (const b of [3, 2, 8, 0, 1]) { press(b); step(0.5); press(b, 0); step(); }
-      return { wake, light, on, holds, off, t0, t1, t2, look, actions: names() };`);
+      settings.ltMode = 'turn'; step(); const u0 = input.state.tuck; press(6, 0.5); step(); const u1 = input.state.tuck; press(6, 1); step(); const u2 = input.state.tuck; press(6, 0); settings.ltMode = 'speed';
+      return { wake, rt, swapped: [u0, u1, u2], t0, t1, t2, look, actions: names() };`);
     assert.deepEqual(r.wake.filter((n) => !n.startsWith('input:device')), [], 'the waking press does nothing in a run');
-    assert.deepEqual([r.light, r.on, r.holds, r.off], [false, true, true, false]);
+    assert.deepEqual(r.rt, { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 }, 'RT does nothing');
+    assert.equal(r.swapped[0], 1, 'swapped: folded until LT is held'); near(r.swapped[1], 0.51, 0.03); assert.equal(r.swapped[2], 0);
     assert.equal(r.t0, 0); near(r.t1, 0.49, 0.03); assert.equal(r.t2, 1);
     assert.ok(r.look[0] > 0.6 && r.look[1] > 0.6, 'stick up looks up');
     assert.deepEqual(r.actions, ['input:camera', 'input:respawn', 'input:restart'], 'one event per press');
@@ -75,13 +77,14 @@ try {
       press(13); step(1, 240); press(13, 0); step(); const at240 = names(); events.length = 0;
       axes(0.9, 0.2); step(0.1); axes(0.2, 0.1); step(0.1); axes(0, -0.8); step(0.1); axes(0, 0); step(); const stick = names(); events.length = 0;
       press(0); step(0.8); press(0, 0); step(); press(1); step(0.8); press(1, 0); step();
+      for (const b of [4, 5]) { press(b); step(0.8); press(b, 0); step(); }
       return { at60, at240, stick, buttons: names(), idle: { ...input.state } };`);
     assert.ok(r.at60.every((n) => n === 'ui:nav:down'));
     assert.ok(r.at60.length >= 6 && r.at60.length <= 8, `${r.at60.length} moves in 1 s`);
     assert.ok(Math.abs(r.at60.length - r.at240.length) <= 1);
     assert.deepEqual(r.stick, ['ui:nav:right', 'ui:nav:up']);
-    assert.deepEqual(r.buttons, ['ui:confirm', 'ui:back']);
-    assert.deepEqual(r.idle, { steerX: 0, steerY: 0, boost: false, tuck: 0, lookX: 0, lookY: 0 });
+    assert.deepEqual(r.buttons, ['ui:confirm', 'ui:back', 'ui:tab:-1', 'ui:tab:1'], 'one event per press, LB and RB too');
+    assert.deepEqual(r.idle, { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 });
   });
 
   await test('held buttons do not leak between menu and game', async () => {
@@ -92,8 +95,8 @@ try {
       press(13); press(0); axes(0, 1); step(); input.setContext('menu'); events.length = 0; step(1); const menuLeak = names();
       press(13, 0); axes(0, 0); step(); press(13); step(); 
       return { leaked, again, menuLeak, fresh: names() };`);
-    assert.equal(r.leaked.boost, false); assert.equal(r.leaked.tuck, 0); assert.deepEqual(r.leaked.events, []);
-    assert.equal(r.again.boost, true); assert.equal(r.again.tuck, 1);
+    assert.equal(r.leaked.tuck, 0); assert.deepEqual(r.leaked.events, []);
+    assert.equal(r.again.tuck, 1);
     assert.deepEqual(r.menuLeak, []); assert.deepEqual(r.fresh, ['ui:nav:down']);
   });
 
@@ -108,7 +111,7 @@ try {
       window.fake = null; step(0.2); const out = names(), s = { ...input.state }, connected = input.connected; events.length = 0;
       plug(); press(0); step(); press(0, 0); step(); return { out, s, connected, back: names(), device: input.device, now: input.connected };`);
     assert.deepEqual(r.out, ['input:device:keyboard:false', 'input:pause']);
-    assert.equal(r.s.steerX, 0); assert.equal(r.s.boost, false); assert.equal(r.connected, false);
+    assert.equal(r.s.steerX, 0); assert.equal(r.connected, false);
     assert.ok(r.back.includes('input:device:xbox:true') && !r.back.includes('ui:confirm')); assert.equal(r.device, 'xbox'); assert.equal(r.now, true);
   });
 
@@ -130,12 +133,14 @@ try {
     assert.deepEqual(r.real, ['input:device:xbox:true']); assert.ok(r.x > 0.7);
   });
 
-  await test('keyboard: steering ramps, W is nose down, boost, tuck, actions', async () => {
+  await test('keyboard: steering ramps, W is nose down, tuck, actions, Space does nothing in flight', async () => {
     for (const k of ['KeyS', 'ArrowLeft', 'Space', 'ShiftLeft']) await page.keyboard.down(k);
     const r = await go('step(1 / 60); const a = { ...input.state }; step(0.6); return { a, b: { ...input.state } };');
     for (const k of ['KeyS', 'ArrowLeft', 'Space', 'ShiftLeft']) await page.keyboard.up(k);
     assert.ok(r.a.steerX < 0 && r.a.steerX > -0.4, `eases in: ${r.a.steerX}`);
-    near(r.b.steerX, -1); near(r.b.steerY, 1); assert.equal(r.b.boost, true); near(r.b.tuck, 1);
+    near(r.b.steerX, -1); near(r.b.steerY, 1); assert.equal('boost' in r.b, false); near(r.b.tuck, 1);
+    await page.keyboard.down('ShiftLeft'); const sw = await go('settings.ltMode = "turn"; step(0.6); const held = input.state.tuck; return held;'); await page.keyboard.up('ShiftLeft');
+    const free = await go('step(0.6); const t = input.state.tuck; settings.ltMode = "speed"; return t;'); near(sw, 0); near(free, 1);
     await page.keyboard.down('KeyW');
     const w = await go('step(0.6); return input.state.steerY;'); await page.keyboard.up('KeyW');
     near(w, -1);
@@ -151,17 +156,19 @@ try {
     assert.ok(nav.length >= 6 && nav.length <= 8 && nav.every((n) => n === 'ui:nav:down'), nav.join());
     await go(''); await page.keyboard.press('Enter'); await page.keyboard.press('Escape');
     assert.deepEqual(await page.evaluate(() => sim.events.map((x) => x.name)), ['ui:confirm', 'ui:back']);
-    await go('step();'); await page.keyboard.down('Space');
-    const leak = await go('input.setContext("game"); step(0.3); return input.state.boost;'); await page.keyboard.up('Space');
-    assert.equal(leak, false);
+    await go('step();'); await page.keyboard.down('ShiftLeft');
+    const leak = await go('input.setContext("game"); step(0.3); return input.state.tuck;'); await page.keyboard.up('ShiftLeft');
+    assert.equal(leak, 0);
+    await go('input.setContext("menu"); step(0.1);'); await page.keyboard.press('KeyQ'); await page.keyboard.press('KeyE');
+    assert.deepEqual(await page.evaluate(() => sim.events.map((x) => x.name + x.data.dir)), ['ui:tab-1', 'ui:tab1']);
   });
 
   await test('losing window focus releases everything and pauses', async () => {
-    await page.keyboard.down('KeyD'); await page.keyboard.down('Space');
+    await page.keyboard.down('KeyD'); await page.keyboard.down('ShiftLeft');
     const r = await go('step(0.5); const before = { ...input.state }; window.dispatchEvent(new Event("blur")); step(); const n = names(); input.setContext("game"); step(0.3); return { before, n, after: { ...input.state } };');
-    await page.keyboard.up('KeyD'); await page.keyboard.up('Space');
-    assert.equal(r.before.boost, true); assert.deepEqual(r.n, ['input:pause']);
-    assert.deepEqual([r.after.steerX, r.after.boost], [0, false]);
+    await page.keyboard.up('KeyD'); await page.keyboard.up('ShiftLeft');
+    near(r.before.tuck, 1); assert.deepEqual(r.n, ['input:pause']);
+    assert.deepEqual([r.after.steerX, r.after.tuck], [0, 0]);
   });
 
   await test('mouse steering through pointer lock, and leaving the lock pauses once', async () => {

@@ -22,8 +22,10 @@ const EYE = new Vector3(0, 0.17, -0.5);
 const WALL_MARGIN = 0.35;
 const MIN_DISTANCE = 0.3;
 const PULL_SPEED = 13;                                     // m/s, how fast the arm shortens for a wall it saw coming
+const URGENCY = 40;                                        // 1/s, for a wall seen late: a few even steps instead of one big one
 const FORESIGHT = 0.4, SAMPLES = 10;                       // seconds ahead
 const NEAR_TIGHT = 0.08;
+const LENS_ROOM = 0.6;                                     // m around the lens that must be empty for the normal near plane
 const BRIEF = 0.22;                                        // seconds a moving obstacle may cover the pilot
 const ROOM_IN = 12, ROOM_OUT = 3;                          // how quickly looking around gives way to a wall, and recovers
 const CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
@@ -43,7 +45,7 @@ export class CameraRig {
   #boost = 0;
   #trauma = 0; #time = 0;
   #dir = new Vector3(); #offset = new Vector3(); #aim = new Vector3(); #up = new Vector3(); #right = new Vector3();
-  #near; #tight = false; #turnRate = 0; #lastYaw = null; #room = 1; #roomGoal = 1;
+  #near; #tight = false; #nearTight = NEAR_TIGHT; #turnRate = 0; #lastYaw = null; #room = 1; #roomGoal = 1;
   #corners = CORNERS.map(() => new Vector3()); #pivot = new Vector3(); #arm = new Vector3(); #tip = new Vector3();
   #covered = 0; #movers = new Float32Array(SAMPLES + 1);
   #ray = new Vector3(); #matrix = new Matrix4(); #quat = new Quaternion(); #spin = new Quaternion();
@@ -69,6 +71,7 @@ export class CameraRig {
 
   /** Jumps straight to the resting view, for starts and respawns. */
   snap(view) {
+    this.#lastPos.copy(view.pos); this.#moving.set(0, 0, 0);
     this.#aimAngles(view);
     this.#yaw = this.#targetYaw; this.#pitch = this.#targetPitch;
     this.#roll = this.mode === 'first' ? view.roll * 0.72 : view.roll * 0.35;
@@ -80,6 +83,9 @@ export class CameraRig {
   }
 
   update(dt, view, input) {
+    // A crashed body reports no flying speed but still tumbles on, so its real movement is measured.
+    if (dt > 0) this.#moving.subVectors(view.pos, this.#lastPos).divideScalar(dt);
+    this.#lastPos.copy(view.pos);
     this.#aimAngles(view);
     const first = this.mode === 'first';
 
@@ -116,6 +122,7 @@ export class CameraRig {
     this.#place(view, dt);
   }
 
+  #lastPos = new Vector3(); #moving = new Vector3();       // m, m/s
   #adrift = false;
   #targetYaw = 0;
   #targetPitch = 0;
@@ -182,7 +189,7 @@ export class CameraRig {
     }
 
     this.#applyShake(view);
-    const near = !first && this.#tight ? Math.min(NEAR_TIGHT, this.#near) : this.#near;
+    const near = !first && this.#tight ? Math.min(this.#nearTight, this.#near) : this.#near;
     if (Math.abs(camera.fov - this.fov) > 0.01 || camera.near !== near) {
       camera.fov = this.fov;
       camera.near = near;
@@ -253,7 +260,7 @@ export class CameraRig {
 
   /** The free part of the arm at a moment ahead, or -1 if the pilot will have hit something by then. */
   #ahead(view, t, distance, height) {
-    const { vel } = view, w = this.#turnRate, bend = 0.5 * w * t * t;
+    const vel = this.#adrift ? this.#moving : view.vel, w = this.#turnRate, bend = 0.5 * w * t * t;
     // The pilot carries on round the present turn; the view follows with the same filters as in update().
     this.#pivot.set(view.pos.x + vel.x * t + vel.z * bend, view.pos.y + vel.y * t, view.pos.z + vel.z * t - vel.x * bend);
     if (this.#open(view.pos, this.#pivot.x, this.#pivot.y, this.#pivot.z) < 1) return -1;
@@ -311,19 +318,23 @@ export class CameraRig {
       soon = this.#easeRoundMovers(soon, count, dt, full);
     }
     let clear = this.#clear;
-    if (soon < clear) clear = Math.max(soon, clear - 1.3 * PULL_SPEED * dt / full);
+    if (soon < clear) clear = Math.max(soon, clear - clamp((clear - soon) * ease(URGENCY, dt), 1.3 * PULL_SPEED * dt / full, 1.75 * PULL_SPEED * dt / full));
     else clear += (soon - clear) * ease(3, dt);
     clear = Math.min(clear, limit);
 
     // The lens itself needs room too. A nearer near plane usually gives it; if not, move in.
     this.#setCorners(this.#near);
-    this.#tight = !this.#lensFits(view.pos, this.#offset, clear);
+    // An icicle tip can slip between the corner rays, so anything this close to the lens counts too.
+    const lens = this.#tip.copy(view.pos).addScaledVector(this.#offset, clear);
+    this.#tight = this.#collision.distance?.(lens, LENS_ROOM) < LENS_ROOM || !this.#lensFits(view.pos, this.#offset, clear);
     if (this.#tight) {
       this.#setCorners(NEAR_TIGHT);
       for (let i = 0; i < 60 && clear > least && !this.#lensFits(view.pos, this.#offset, clear); i++) clear = Math.max(least, clear * 0.97);
     }
     this.#clear = clear;
     this.#offset.multiplyScalar(clear);
+    // A thin tip can still pass between the corner rays. Draw from closer up for those frames rather than cut it open.
+    if (this.#tight) this.#nearTight = clamp((this.#collision.distance?.(lens.copy(view.pos).add(this.#offset), 0.3) ?? 0.3) / 2.6, 0.02, NEAR_TIGHT);
   }
 
   #applyShake(view) {

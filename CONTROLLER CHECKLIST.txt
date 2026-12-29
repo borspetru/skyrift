@@ -16,19 +16,23 @@ CONNECTING
 FLYING
   [ ] Let go of the left stick: you fly straight, with no slow drift.
   [ ] Small stick movements give gentle turns; full movement turns hard.
-  [ ] RT boosts and LT tucks. A half-pressed LT tucks halfway.
+  [ ] LT tucks. A half-pressed LT tucks halfway. RT does nothing.
+  [ ] Flying through a ring gives you a burst of speed by itself.
+  [ ] Settings > Controls > Holding LT or Shift > Turn hard: you fly fast
+      all the time, and holding LT lets you turn hard.
   [ ] The right stick looks around, and the view swings back when released.
   [ ] Y changes camera, X goes back to a checkpoint, View restarts,
       Menu pauses.
 
 RUMBLE
-  [ ] Light buzz on boost, short tap on a near miss, strong thump on a crash.
+  [ ] Light buzz at each ring, short tap on a near miss, strong thump on a crash.
   [ ] Not too strong or too weak (Settings > Controls > Controller rumble).
   [ ] It stops when you pause.
 
 MENUS
   [ ] The stick and the D-pad both move the highlight one step at a time.
   [ ] B always goes back one screen.
+  [ ] LB and RB switch the tabs in Settings and on the course screen.
   [ ] Full screen can be switched on with the controller. If the browser
       refuses, use F11 on the keyboard.
 

@@ -15,14 +15,15 @@ export async function setup(R, assets, raw) {
   ghost.setVisible(false);
   R.materials.adopt(R.scene);
   await R.warmUp();
-  const input = { steerX: 0, steerY: 0, boost: false, tuck: 0, lookX: 0, lookY: 0 };
+  const input = { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 };
   return window.fly = {
     pilot, rig, ghost, flight,
     run(start, seconds, control, o = {}) {
       if ((rig.mode === 'first') !== !!o.first) { rig.toggle(); pilot.setFirstPerson(!!o.first); }
-      flight.reset({ boost: 1, yaw: 0, ...start });
+      const { boost, ...held } = control;
+      flight.reset({ boost: boost ? 9 : 0, yaw: 0, ...start });
       rig.snap(flight.state);
-      Object.assign(input, { steerX: 0, steerY: 0, boost: false, tuck: 0, lookX: 0, lookY: 0 }, control);
+      Object.assign(input, { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 }, held);
       for (let i = 0; i < seconds * 60; i++) {
         flight.step(1 / 120, input); flight.step(1 / 120, input);
         pilot.update(1 / 60, flight.state); rig.update(1 / 60, flight.state, input);

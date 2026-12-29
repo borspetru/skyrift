@@ -36,22 +36,23 @@ Frame order in `Game`:
 5. `audio.update(dt, view)`, `ui.update(hud)`, `renderer.render(dt, view)`
 
 ### InputState
-`{ steerX, steerY, boost, tuck, lookX, lookY }`. steerX -1..1 (+ = right). steerY -1..1 (+ = nose UP, after
-invert option). boost bool. tuck 0..1. look -1..1.
+`{ steerX, steerY, tuck, lookX, lookY }`. steerX -1..1 (+ = right). steerY -1..1 (+ = nose UP, after
+invert option). tuck 0..1 (after the `ltMode` option, which can swap what holding LT does). look -1..1.
 
 ### FlightState
-`{ pos:Vector3, vel:Vector3, quat:Quaternion, yaw, pitch, roll, speed, boost(0..1 meter), boosting:bool,
+`{ pos:Vector3, vel:Vector3, quat:Quaternion, yaw, pitch, roll, speed, boost(seconds left), boosting:bool,
 tuck:0..1, stalled:bool, steerX, steerY }`
 
 ## Flight
-- `FlightModel({ tuning? })`: `.state`, `.reset({pos, yaw, pitch=0, speed=CRUISE, boost=0.5})`,
-  `.step(dt, inputState, windAccel:Vector3)`, `.addBoost(amount)`, `.copyState(out)`. Pure maths, runs in Node.
+- `FlightModel({ tuning? })`: `.state`, `.reset({pos, yaw, pitch=0, speed=CRUISE, boost=0})`,
+  `.step(dt, inputState, windAccel:Vector3)`, `.addBoost(seconds)` (rings call it; there is no boost button), `.copyState(out)`. Pure maths, runs in Node.
 - `InputManager({ bus, element, getSettings })`: `.state`, `.device` `'xbox'|'keyboard'`, `.connected`,
   `.update(dt)`, `.setContext('game'|'menu')`, `.rumble(strong, weak, ms)`. Gamepad API standard mapping.
 - `CameraRig(camera, { getSettings })`: `.update(dt, view, inputState)`, `.snap(view)`, `.toggle()`, `.mode`,
   `.shake(amount)`, `.setCollision(collisionWorld|null)`; owns FOV.
 - `Pilot({ assets, materials })`: `.object3D`, `.update(dt, view)`, `.setStyle({suit, trail})`, `.setFirstPerson(bool)`,
   `.createGhost() -> { object3D, setPose(pos, quat, tuck), setVisible }`. Animated skeleton, wing fabric, wingtip trails.
+  Limbs are springs (`FLEX`) pushed by the forces the pilot feels: G load, roll and turn rate, speeding up. Display only, never physics.
 
 ## Courses and modes
 Each course is a module in `src/courses/defs/<id>.js` default-exporting a `CourseDef`:
@@ -85,7 +86,7 @@ IDs in order: `cloud-gardens`, `red-canyon`, `neon-city`, `frost-caverns`, `stor
 `.restart()`, `.respawn()`, `.state` `'countdown'|'running'|'crashed'|'finished'`, `.t`, `.ringIndex`, `.hud` (HudState), `.ghost`.
 Respawn within 1 s of a crash. Ghost recorded at 20 Hz, compact arrays.
 
-HudState: `{ mode, state, countdown, time, ringIndex, ringTotal, speed, altitude, boost, split(null|seconds, negative = ahead),
+HudState: `{ mode, state, countdown, time, ringIndex, ringTotal, speed, altitude, split(null|seconds, negative = ahead),
 score, combo, comboTimer(0..1), nextRing:Vector3, stalled }`
 
 Additions agreed after the first build:
@@ -97,7 +98,7 @@ Additions agreed after the first build:
 - Course authoring guide: `src/courses/README.md`.
 
 ## Events
-`ui:nav {dir}`, `ui:confirm`, `ui:back`, `input:pause`, `input:restart`, `input:respawn`, `input:camera`, `input:device {device, connected}`,
+`ui:nav {dir}`, `ui:tab {dir: -1|1}` (LB/RB, Q/E), `ui:confirm`, `ui:back`, `input:pause`, `input:restart`, `input:respawn`, `input:camera`, `input:device {device, connected}`,
 `run:start`, `run:ring {index, total, type, split}`, `run:nearmiss {distance, points}`, `run:crash {pos, normal, speed}`,
 `run:respawn`, `run:finish {result}`, `run:combo {combo}`, `flight:boost {on}`, `flight:stall {on}`,
 `cmd:play {courseId, mode}`, `cmd:retry`, `cmd:next`, `cmd:resume`, `cmd:menu`, `cmd:tutorial`, `settings:change {key, value}`, `style:change {suit, trail}`

@@ -19,24 +19,31 @@ export function footer(...prompts) {
     h(onclick ? 'button.prompt' : 'div.prompt', onclick ? { type: 'button', tabindex: '-1', onclick } : null, glyph(action), h('span', null, label))));
 }
 
-/** One choice out of a few, side by side. Entered at the chosen option. */
-export function segmented({ name, options, value, onchange }) {
-  const buttons = options.map((o) => focusable(
-    h('button.seg', { type: 'button', tabindex: '-1', 'data-entry': o.id === value }, o.label),
-    { key: `${name}:${o.id}`, confirm: () => pick(o.id), focus: () => pick(o.id) }));
+/**
+ * Tabs along the top of a screen, switched with LB and RB (Q and E), or by clicking. They are never focused, so the
+ * stick always stays on the content below. Return `step` as the screen's `tab` so the buttons reach it.
+ */
+export function tabBar(ui, { name, options, value, onchange }) {
+  const buttons = options.map((o) => h('button.seg', { type: 'button', tabindex: '-1', role: 'tab', 'data-tab': `${name}:${o.id}`, onclick: () => pick(o.id) }, o.label));
+  const key = (action, dir, label) => h('button.seg-key', { type: 'button', tabindex: '-1', 'aria-label': label, onclick: () => step(dir) }, glyph(action));
   function pick(id) {
     if (id === value) return;
     value = id;
     mark();
+    ui.sound('move');
     onchange(id);
+  }
+  function step(dir) {
+    const i = options.findIndex((o) => o.id === value);
+    pick(options[(i + dir + options.length) % options.length].id);
   }
   function mark() {
     buttons.forEach((b, i) => {
       const on = options[i].id === value;
       b.classList.toggle('is-chosen', on);
-      b.toggleAttribute('data-entry', on);
+      b.setAttribute('aria-selected', on);
     });
   }
   mark();
-  return h('div.segs', { 'data-group': name }, buttons);
+  return { step, el: h('div.segs', { role: 'tablist' }, key('tabLeft', -1, 'Previous tab'), buttons, key('tabRight', 1, 'Next tab')) };
 }

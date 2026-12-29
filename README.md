@@ -1,6 +1,6 @@
 # SKYRIFT
 
-A 3D wingsuit gliding game for Windows. No engine: dive for speed, pull up for height, and fly dangerously close to things to refill your boost.
+A 3D wingsuit gliding game for Windows. No engine: dive for speed, pull up for height, and thread the rings for a burst of speed.
 
 ![Title screen](docs/title.jpg)
 

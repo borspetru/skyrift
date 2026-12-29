@@ -1,6 +1,5 @@
-import { Vector3 } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import { FIXED_DT, PILOT_RADIUS, PILOT_RADIUS_TUCKED } from '../core/constants.js';
-import { setOrientation } from '../flight/FlightModel.js';
 import { ringCrossing } from '../courses/rings.js';
 import { yawOf, pitchOf } from '../courses/route.js';
 import { GhostPlayer, GhostRecorder } from './Ghost.js';
@@ -12,7 +11,7 @@ const CRASH_TIME = 0.8;
 const GRACE = 1; // seconds after a respawn in which touching something slides instead of crashing
 const OUTRO_LIFT = 3.6; // m/s2 of rising air that cancels the glider's sink, so the final circle never ends
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const aim = new Vector3();
+const aim = new Vector3(), turned = new Quaternion();
 const BOOST_RING_SPEED = 14;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -29,14 +28,15 @@ export class Session {
     this.recorder = new GhostRecorder();
     this.nextRing = new Vector3();
     this.hud = {
-      mode, state: 'countdown', countdown: 3, time: 0, ringIndex: 0, ringTotal: course.rings.length, speed: 0, altitude: 0, boost: 0,
+      mode, state: 'countdown', countdown: 3, time: 0, ringIndex: 0, ringTotal: course.rings.length, speed: 0, altitude: 0,
       split: null, score: 0, combo: 1, comboTimer: 0, nextRing: this.nextRing, stalled: false, warning: null,
     };
     this.p0 = new Vector3();
     this.windOut = new Vector3();
     this.tumble = new Vector3();
+    this.spin = new Vector3(); // rad/s, about world axes
     this.started = false;
-    this.autopilot = { steerX: 0, steerY: 0, boost: false, tuck: 0, lookX: 0, lookY: 0 };
+    this.autopilot = { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 };
     this.restart();
   }
 
@@ -66,7 +66,7 @@ export class Session {
     this.best = this.practice ? null : this.save?.getBest?.(this.course.def.id, this.mode) ?? null;
     this.ghost = this.practice ? null : GhostPlayer.from(this.save?.getGhost?.(this.course.def.id, this.mode));
     this.course.reset();
-    this.flight.reset({ ...this.course.start, boost: 0.5 });
+    this.flight.reset(this.course.start);
     this.course.setRingProgress(0);
     this.#updateHud();
   }
@@ -74,10 +74,9 @@ export class Session {
   /** Back to the last checkpoint (or the start). The clock keeps running. */
   respawn() {
     if (this.state !== 'running' && this.state !== 'crashed') return;
-    const boost = Math.max(0.35, this.flight.state.boost);
     const pose = this.checkpoint >= 0 ? this.course.respawns[this.checkpoint] : this.course.start;
     this.course.reset();
-    this.flight.reset({ ...pose, boost });
+    this.flight.reset(pose);
     // Rings after the checkpoint have to be flown again, so the next target is always ahead of the player.
     this.ringIndex = this.checkpoint + 1;
     this.splits.length = Math.min(this.splits.length, this.ringIndex);
@@ -142,10 +141,7 @@ export class Session {
     const radius = this.#radius();
     const near = course.collision.nearest(s.pos, SCORING.lowDistance + radius, t);
     const miss = scoring.step(dt, t, near.distance - radius, near.id, s.speed);
-    if (miss) {
-      flight.addBoost(SCORING.nearBoost);
-      this.bus.emit('run:nearmiss', { distance: miss.distance, points: miss.points });
-    }
+    if (miss) this.bus.emit('run:nearmiss', { distance: miss.distance, points: miss.points });
     this.#emitCombo();
     this.#checkBounds();
   }
@@ -172,7 +168,7 @@ export class Session {
     this.splits[ring.index] = time;
     this.split = this.mode === 'time' ? splitAgainst(this.best, ring.index, time) : null;
     if (first) scoring.ring(ring.type);
-    flight.addBoost(ring.type === 'boost' ? SCORING.boostRingBoost : SCORING.ringBoost);
+    if (ring.type !== 'finish') flight.addBoost(ring.type === 'boost' ? SCORING.boostRingBoost : SCORING.ringBoost);
     if (ring.type === 'boost' && s.speed > 1) {
       const v = Math.min(95, s.speed + BOOST_RING_SPEED);
       s.vel.multiplyScalar(v / s.speed);
@@ -191,7 +187,11 @@ export class Session {
     this.crashes++;
     this.scoring.crash();
     s.pos.lerpVectors(this.p0, s.pos, fraction).addScaledVector(normal, 0.03);
-    this.tumble.copy(s.vel).addScaledVector(normal, -1.6 * Math.min(0, s.vel.dot(normal))).multiplyScalar(0.18);
+    this.tumble.copy(s.vel).addScaledVector(normal, -1.6 * Math.min(0, s.vel.dot(normal))).multiplyScalar(0.24);
+    // The side that hits stops first, so the body rolls over it: the way and the speed decide the spin.
+    this.spin.crossVectors(normal, s.vel).multiplyScalar(0.22);
+    // Head-on, the legs still carry on and flip the body over its head.
+    this.spin.addScaledVector(aim.set(1, 0, 0).applyQuaternion(s.quat), 0.14 * Math.min(0, s.vel.dot(normal))).clampLength(5, 13);
     s.vel.set(0, 0, 0); s.speed = 0; s.boosting = false; s.stalled = false; s.steerX = 0; s.steerY = 0;
     this.state = 'crashed';
     this.crashTimer = CRASH_TIME;
@@ -205,15 +205,16 @@ export class Session {
     const s = this.flight.state;
     this.course.step(dt, this.t, null);
     this.p0.copy(s.pos);
-    this.tumble.y -= 14 * dt;
+    this.tumble.y -= 20 * dt;
     s.pos.addScaledVector(this.tumble, dt);
     const hit = this.course.collision.sweep(this.p0, s.pos, 0.4, this.t, dt);
     if (hit) {
       s.pos.lerpVectors(this.p0, s.pos, hit.fraction).addScaledVector(hit.normal, 0.01);
       this.tumble.addScaledVector(hit.normal, -1.4 * Math.min(0, this.tumble.dot(hit.normal))).multiplyScalar(0.6);
+      this.spin.multiplyScalar(0.55);
     }
-    s.roll += 7 * dt; s.pitch -= 2 * dt;
-    setOrientation(s.quat, s.yaw, s.pitch, s.roll);
+    const rate = this.spin.length();
+    if (rate > 1e-3) s.quat.premultiply(turned.setFromAxisAngle(aim.copy(this.spin).divideScalar(rate), rate * dt)).normalize();
   }
 
   /** Practice and just after a respawn: glance off the surface, keeping most of the speed. */
@@ -298,7 +299,6 @@ export class Session {
     h.ringIndex = this.ringIndex;
     h.speed = s.speed;
     h.altitude = s.pos.y - (this.course.def.altitudeBase ?? 0);
-    h.boost = s.boost;
     h.split = this.split;
     h.score = this.scoring.score;
     h.combo = this.scoring.combo;

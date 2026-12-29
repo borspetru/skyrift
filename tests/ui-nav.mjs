@@ -18,6 +18,8 @@ try {
     }
     await new Promise((r) => setTimeout(r, 500));
   };
+  // Controllers are read once per frame, so on a busy PC a 60 ms tap can fall between two frames. Hold it until it was seen.
+  const drawn = () => page.evaluate(() => { const t = performance.now(); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => { (window.slowest ??= []).push(performance.now() - t); r(); }))); });
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // 1. Focus graph: from the default focus everything can be reached, and from everything the way back exists.
@@ -30,13 +32,12 @@ try {
         const tabs = ui.current === 'settings' ? ['tab:graphics', 'tab:controls', 'tab:audio', 'tab:accessibility'] : [null];
         const out = [];
         for (const tab of tabs) {
-          if (tab) nav.focus(nav.byKey(tab));
-          const keys = nav.all().map((e) => e.dataset.focus), start = tab ?? nav.el.dataset.focus;
+          if (tab) document.querySelector(`[data-tab="${tab}"]`).click();
+          const keys = nav.all().map((e) => e.dataset.focus), start = nav.el.dataset.focus;
           const edges = {};
           for (const k of keys) {
             edges[k] = new Set();
             for (const d of dirs) {
-              if (tab) nav.focus(nav.byKey(tab));
               nav.focus(nav.byKey(k));
               const before = JSON.stringify(ui.save.settings);
               bus.emit('ui:nav', { dir: d });
@@ -67,8 +68,8 @@ try {
     });
     await open(q);
   };
-  const press = async (i) => { await page.evaluate((n) => { window.pad.buttons[n] = { pressed: true, value: 1 }; }, i); await pause(60); await page.evaluate((n) => { window.pad.buttons[n] = { pressed: false, value: 0 }; }, i); await pause(60); };
-  const A = 0, B = 1, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
+  const press = async (i) => { await page.evaluate((n) => { window.pad.buttons[n] = { pressed: true, value: 1 }; }, i); await pause(60); await drawn(); await page.evaluate((n) => { window.pad.buttons[n] = { pressed: false, value: 0 }; }, i); await pause(60); };
+  const A = 0, B = 1, LB = 4, RB = 5, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
   const state = () => page.evaluate(() => ({ screen: window.test.ui.current, focus: window.test.ui.nav.el?.dataset.focus, device: window.test.ui.root.dataset.device }));
   const last = (name) => page.evaluate((n) => window.test.events.filter((e) => e.name === n).at(-1)?.data ?? null, name);
   const at = async (screen, focus, text) => { const s = await state(); check(s.screen === screen && (focus === null || s.focus === focus), `${text}: ${s.screen}/${s.focus}`); };
@@ -83,8 +84,9 @@ try {
   check(await page.evaluate(() => window.test.save.tutorialDone), 'skipping is remembered');
   await press(RIGHT); await press(A);
   check((await last('cmd:play')) === null, 'a locked course cannot be started');
-  await press(LEFT); await press(UP); await at('courses', 'mode:time', 'up reaches the mode switch');
-  await press(RIGHT); await press(DOWN); await at('courses', 'cloud-gardens', 'down returns to the same card');
+  const tab = () => page.evaluate(() => document.querySelector('.seg.is-chosen')?.dataset.tab);
+  await press(LEFT); await press(UP); await at('courses', 'cloud-gardens', 'the stick never leaves the cards');
+  await press(RB); check(await tab() === 'mode:score', 'RB: next mode'); await press(RB); await press(RB); check(await tab() === 'mode:time', 'RB goes round'); await press(LB); check(await tab() === 'mode:practice', 'LB goes back'); await press(LB); await at('courses', 'cloud-gardens', 'LB and RB keep the card');
   await press(A);
   check(JSON.stringify(await last('cmd:play')) === '{"courseId":"cloud-gardens","mode":"score"}', 'starts the chosen course and mode');
   await press(B); await at('title', 'play', 'back to title');
@@ -112,13 +114,13 @@ try {
     const { ui, bus, save } = window.test, missing = new Set(Object.keys(save.settings)), bad = [];
     ui.show('settings');
     for (const tab of ['graphics', 'controls', 'audio', 'accessibility']) {
-      ui.nav.focus(ui.nav.byKey(`tab:${tab}`));
+      document.querySelector(`[data-tab="tab:${tab}"]`).click();
       for (const el of ui.nav.all().filter((e) => e.classList.contains('row') && !['reset', 'fullscreen'].includes(e.dataset.focus))) {
         const key = el.dataset.focus;
         missing.delete(key);
         ui.nav.focus(el);
         for (const steps of [() => { bus.emit('ui:nav', { dir: 'left' }); }, () => { bus.emit('ui:nav', { dir: 'right' }); }, () => bus.emit('ui:confirm')]) {
-          save.setSetting(key, key === 'preset' ? 'medium' : save.settings[key] === true || save.settings[key] === false ? save.settings[key] : 1);
+          save.setSetting(key, key === 'preset' ? 'medium' : save.settings[key] === true || save.settings[key] === false || key === 'ltMode' ? save.settings[key] : 1);
           if (typeof save.settings[key] === 'number') save.setSetting(key, key === 'sensitivity' ? 1 : key === 'maxRenderScale' ? 0.7 : key === 'shadows' || key === 'particles' ? 1 : 0.5);
           const was = save.settings[key];
           steps();
@@ -170,11 +172,12 @@ try {
   await at('customise', null, 'keyboard opens customise'); await page.keyboard.press('Escape'); await pause(60);
   const click = async (sel) => { const p = await page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, sel); await page.mouse.move(p[0], p[1], { steps: 3 }); await page.mouse.click(p[0], p[1]); await pause(120); };
   await click('[data-focus="settings"]'); await at('settings', 'preset', 'mouse opens settings');
-  await click('[data-focus="tab:audio"]');
+  await page.keyboard.press('KeyE', { delay: 60 }); await page.keyboard.press('KeyE', { delay: 60 }); check(await tab() === 'tab:audio', 'E: next tab'); await at('settings', 'master', 'and its first row is ready');
+  await page.keyboard.press('KeyQ', { delay: 60 }); check(await tab() === 'tab:controls', 'Q: tab before'); await click('[data-tab="tab:audio"]'); check(await tab() === 'tab:audio', 'a click on a tab works');
   await page.evaluate(() => window.test.save.setSetting('music', 1));
   await click('[data-focus="music"] .slider');
   check(Math.abs((await page.evaluate(() => window.test.save.settings.music)) - 0.5) < 0.06, 'mouse sets a slider');
-  await click('[data-focus="tab:controls"]'); await click('[data-focus="invertY"]');
+  await click('.seg-key'); check(await tab() === 'tab:controls', 'so does a click on the LB sign'); await click('[data-focus="invertY"]');
   check(await page.evaluate(() => window.test.save.settings.invertY), 'mouse flips a switch once');
   await page.keyboard.press('Enter'); await pause(80);
   check(!(await page.evaluate(() => window.test.save.settings.invertY)), 'Enter after a click acts once');
@@ -284,7 +287,7 @@ try {
   const tut = await page.evaluate(() => {
     const { Tutorial, bus, ui, hud, save } = window.test, dt = 1 / 60;
     const idle = { speed: 30, pitch: 0, roll: 0, tuck: 0, boosting: false, steerX: 0, steerY: 0, vel: { y: -3 } };
-    const none = { steerX: 0, steerY: 0, boost: false, tuck: 0 };
+    const none = { steerX: 0, steerY: 0, tuck: 0 };
     hud.state = 'running'; ui.runState = 'running';
     const t = new Tutorial({ bus, ui }), log = [];
     const go = (view, input, s) => { for (let i = 0; i < s * 60; i++) t.update(dt, { ...idle, ...view }, { ...none, ...input }); };
@@ -292,10 +295,9 @@ try {
       () => { go({}, { steerX: -1 }, 1); if (t.step !== 0) log.push('steer: one side was enough'); go({}, { steerX: 1 }, 1); },
       () => { for (let v = 30; v < 50; v++) go({ pitch: -0.6, speed: v }, { steerY: -1 }, 0.1); },
       () => go({ pitch: 0.4, vel: { y: 12 } }, { steerY: 1 }, 1.2),
-      () => go({ boosting: true }, { boost: true }, 1),
       () => go({ tuck: 1 }, { tuck: 1 }, 1.2),
       () => { bus.emit('run:ring', { index: 0, total: 9, type: 'normal' }); go({}, {}, 0.1); bus.emit('run:ring', { index: 1, total: 9, type: 'normal' }); go({}, {}, 0.1); },
-      () => { bus.emit('run:respawn'); go({}, {}, 0.2); if (t.step !== 6 || t.wait) log.push('respawn: a crash respawn counted'); bus.emit('input:respawn'); go({}, {}, 0.1); },
+      () => { bus.emit('run:respawn'); go({}, {}, 0.2); if (t.step !== 5 || t.wait) log.push('respawn: a crash respawn counted'); bus.emit('input:respawn'); go({}, {}, 0.1); },
     ];
     doing.forEach((act, i) => {
       go({}, {}, 3);
@@ -306,14 +308,23 @@ try {
     const done = save.tutorialDone, card = ui.prompt.textContent;
     go({}, {}, 7);
     const hidden = !ui.prompt.classList.contains('is-on');
+    // With LT set to turn, the wing lesson asks for the opposite.
+    save.setSetting('ltMode', 'turn');
+    const other = new Tutorial({ bus, ui }), run = (view, s) => { for (let i = 0; i < s * 60; i++) other.update(dt, { ...idle, ...view }, none); };
+    other.index = 3; save.setSetting('ltMode', 'speed'); bus.emit('settings:change', { key: 'ltMode', value: 'speed' });
+    const plainCard = ui.prompt.textContent; save.setSetting('ltMode', 'turn'); bus.emit('settings:change', { key: 'ltMode', value: 'turn' });
+    const swapCard = ui.prompt.textContent; run({ tuck: 1 }, 3); const held = other.step; run({ tuck: 0 }, 2.2);
+    const swapLog = [plainCard, swapCard, held, other.step], swapped = plainCard.includes('Tuck') && swapCard.includes('Open your wings') && held === 3 && other.step === 4;
+    save.setSetting('ltMode', 'speed');
     save.tutorialDone = false;
     const second = new Tutorial({ bus, ui });
     window.test.start('pause');
     const offered = !!ui.nav.byKey('skip');
     ui.nav.focus(ui.nav.byKey('skip')); bus.emit('ui:confirm');
-    return { log, done, card, hidden, offered, skipped: save.tutorialDone && second.finished && !ui.tutorialActive };
+    return { swapped, swapLog, log, done, card, hidden, offered, skipped: save.tutorialDone && second.finished && !ui.tutorialActive };
   });
   check(!tut.log.length && tut.done && tut.hidden, `tutorial advances only on real actions ${JSON.stringify(tut.log)}`);
+  check(tut.swapped, `LT set to turn: its own lesson and progress ${JSON.stringify(tut.swapLog)}`);
   check(tut.offered && tut.skipped, 'tutorial can be skipped from pause');
 
   // 6. HUD: arrow direction, cost per frame, layout work.
@@ -336,7 +347,7 @@ try {
     const { ui, hud, camera } = window.test;
     let ms = 0;
     for (let i = 0; i < 600; i++) {
-      hud.time = i / 60; hud.speed = 30 + 25 * Math.sin(i / 40); hud.altitude = 400 - i * 0.2; hud.boost = (i % 100) / 100; hud.score = i * 7; hud.comboTimer = (i % 60) / 60;
+      hud.time = i / 60; hud.speed = 30 + 25 * Math.sin(i / 40); hud.altitude = 400 - i * 0.2; hud.score = i * 7; hud.comboTimer = (i % 60) / 60;
       hud.nextRing.set(Math.sin(i / 60) * 200, 5, -120);
       const t = performance.now(); ui.update(hud, camera, 1 / 60); ms += performance.now() - t;
       await new Promise(requestAnimationFrame);

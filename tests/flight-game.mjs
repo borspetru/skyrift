@@ -39,7 +39,7 @@ try {
       const pts = [], v = new Vector3(); for (let s = 0; s < line.length; s += 9) pts.push(line.pointAt(s, new Vector3()));
       const push = pts.map((q) => { const n = g.course.collision.nearest(q, 32, 0); return Number.isFinite(n.distance) && n.distance > 1.6 ? n.point.clone().sub(q).setLength(n.distance - 1.6) : new Vector3(); });
       pilot = new SimulatedPlayer(new GuidePath(pts.map((q, i) => v.copy(q).addScaledVector(push[Math.max(0, i - 1)], 1 / 3).addScaledVector(push[i], 1 / 3).addScaledVector(push[Math.min(pts.length - 1, i + 1)], 1 / 3).toArray())), g.course, PROFILES.fast);
-      window.__at = (pos) => { g.flight.reset({ pos, yaw: 0, pitch: -0.15, speed: 45, boost: 0.5 }); pilot.reset(); pilot.s = pilot.path.project(g.flight.state.pos); tick = null; last = null; };
+      window.__at = (pos) => { g.flight.reset({ pos, yaw: 0, pitch: -0.15, speed: 45 }); pilot.reset(); pilot.s = pilot.path.project(g.flight.state.pos); tick = null; last = null; };
       Object.assign(c, { frames: 0, blocked: 0, clipped: 0, step: 0, stepAt: null, shortest: 9, tight: 0, short: 0 }); last = null; tick = null;
     };
     let tick = null, last = null, lastFrame = -1;
@@ -108,7 +108,7 @@ try {
   await page.evaluate(() => {
     const g = window.__skyrift, w = window.__crash = { on: 0, off: 0, z: [] };
     g.bus.on('run:crash', () => { w.on++; }); g.bus.on('run:respawn', () => { w.off++; });
-    g.flight.reset({ pos: [728, 312, -900], yaw: 0, pitch: -0.05, speed: 50, boost: 0.5 });
+    g.flight.reset({ pos: [728, 312, -900], yaw: 0, pitch: -0.05, speed: 50 });
   });
   await page.waitForFunction(() => window.__crash.on > 0, { timeout: 20000, polling: 'raf' });
   await sleep(150); await shot('crash-1'); await sleep(170); await shot('crash-2'); await sleep(170); await shot('crash-3');

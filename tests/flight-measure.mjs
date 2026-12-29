@@ -6,9 +6,9 @@ import { FIXED_DT } from '../src/core/constants.js';
 import { pathToFileURL } from 'node:url';
 
 export const DEG = Math.PI / 180;
-export const inp = (o = {}) => ({ steerX: 0, steerY: 0, boost: false, tuck: 0, lookX: 0, lookY: 0, ...o });
+export const inp = (o = {}) => ({ steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0, ...o });
 
-export function make(speed = 30, pitch = 0, boost = 0.5) {
+export function make(speed = 30, pitch = 0, boost = 0) {
   const f = new FlightModel();
   f.reset({ pos: new Vector3(), yaw: 0, pitch, speed, boost });
   return f;
@@ -52,7 +52,7 @@ export function maxClimb(speed, withBoost = false) {
   for (let angle = 10; angle <= 78; angle += 2) {
     const f = make(speed, 0, withBoost ? 1 : 0);
     let top = 0, dist = 0, time = 0;
-    run(f, 20, (_, s) => ({ steerY: Math.max(-1, Math.min(1, (angle * DEG - s.pitch) * 5)), boost: withBoost }), (t, s) => {
+    run(f, 20, (_, s) => ({ steerY: Math.max(-1, Math.min(1, (angle * DEG - s.pitch) * 5)) }), (t, s) => {
       if (s.pos.y > top) { top = s.pos.y; dist = -s.pos.z; time = t; }
       return !(s.stalled || (t > 3 && s.vel.y < 0));
     });
@@ -108,9 +108,9 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   run(lv, 40, (_, s) => ({ steerY: Math.max(-1, Math.min(1, (Math.asin(Math.min(0.9, 3 / s.speed)) - s.pitch) * 6 - s.vel.y * 0.1)) }), (t, s) => { if (s.stalled) { tStall = t; return false; } });
   console.log('holding height from cruise, stall after', tStall && f1(tStall), 's');
   const b = make(30, 0, 1); let bt = 0, peak = 0;
-  run(b, 4, () => ({ boost: true }), (t, s) => { if (s.boosting) bt = t; peak = Math.max(peak, s.speed); });
+  run(b, 4, undefined, (t, s) => { if (s.boosting) bt = t; peak = Math.max(peak, s.speed); });
   console.log('boost from cruise lasts', bt.toFixed(2), 's, peak', f1(peak));
-  const bd = make(80, -80 * DEG, 1); peak = 0; run(bd, 3, () => ({ boost: true, tuck: 1, steerY: -1 }), (_, s) => { peak = Math.max(peak, s.speed); });
+  const bd = make(80, -80 * DEG, 1); peak = 0; run(bd, 3, () => ({ tuck: 1, steerY: -1 }), (_, s) => { peak = Math.max(peak, s.speed); });
   console.log('boost + tuck in a dive, peak', f1(peak));
   const st = make(20, 60 * DEG); let on = 0, off = 0, low = 99, y0 = 0, minP = 9;
   run(st, 8, (t) => ({ steerY: on ? 0 : 1 }), (t, s) => { low = Math.min(low, s.speed); if (!on && s.stalled) { on = t; y0 = s.pos.y; } if (on && !off && !s.stalled) { off = t; console.log('stall lasted', (off - on).toFixed(2), 's, lowest speed', f1(low), 'height lost', f1(y0 - s.pos.y)); } minP = Math.min(minP, s.pitch); });

@@ -25,15 +25,17 @@ const LESSONS = [
     },
   },
   {
-    title: 'Boost', action: 'boost', text: 'Hold for a burst of speed. Rings and near misses refill it.',
-    track(l, dt, view) { if (view.boosting) l.a += dt; return l.a / 0.7; },
-  },
-  {
     title: 'Tuck', action: 'tuck', text: 'Hold to fold your wings: narrower and faster, but harder to turn.',
     track(l, dt, view) { if (view.tuck > 0.55) l.a += dt; return l.a / 0.9; },
+    // Used instead when LT is set to turn: the wings are folded until it is held.
+    swapped: {
+      title: 'Open your wings', action: 'tuck', text: 'You fly fast with folded wings. Hold to open them and turn hard.',
+      track(l, dt, view) { if (view.tuck < 0.45) l.a += dt; return l.a / 0.9; },
+    },
   },
   {
-    title: 'Fly the rings', text: 'Go through two rings. An orange arrow shows the way when the next one is out of sight.',
+    // The drills before this cost height, so it starts from the last checkpoint: nobody has to climb to the rings.
+    title: 'Fly the rings', lift: true, text: 'Back up high! Each ring gives you a burst of speed. Fly through two. An orange arrow points to any you cannot see.',
     track(l) { return l.rings / 2; },
   },
   {
@@ -65,6 +67,8 @@ export class Tutorial {
       bus.on('run:ring', () => { if (this.lesson) this.lesson.rings++; }),
       // Respawning by hand and after a crash both arrive as run:respawn; only the player's own press counts.
       bus.on('input:respawn', () => { if (this.lesson && !this.wait) this.lesson.respawns = 1; }),
+      // Changing the controls halfway through rewrites the lesson on screen.
+      bus.on('settings:change', ({ key }) => { if ((key === 'ltMode' || key === 'invertY') && !this.finished && !this.wait) this.#begin(); }),
       bus.on('tutorial:skip', () => this.finish()),
       bus.on('run:finish', () => this.finish()),
       ...['cmd:menu', 'cmd:play', 'cmd:next', 'cmd:tutorial'].map((e) => bus.on(e, () => this.dispose())),
@@ -76,9 +80,14 @@ export class Tutorial {
   get step() { return this.index; }
   static get steps() { return LESSONS.length; }
 
+  get #current() {
+    const l = LESSONS[this.index];
+    return l.swapped && this.ui.save.settings.ltMode === 'turn' ? l.swapped : l;
+  }
+
   #begin() {
     this.lesson = { a: 0, b: 0, from: 0, rings: 0, respawns: 0 };
-    const { title, text, action: plain } = LESSONS[this.index];
+    const { title, text, action: plain } = this.#current;
     const action = this.ui.save.settings.invertY ? SWAP[plain] ?? plain : plain;
     this.ui.showPrompt({ title, text, action, step: this.index + 1, steps: LESSONS.length });
   }
@@ -92,11 +101,13 @@ export class Tutorial {
       if ((this.wait -= dt) > 0) return;
       this.wait = 0;
       this.index++;
-      if (this.index >= LESSONS.length) this.#outro(); else this.#begin();
+      if (this.index >= LESSONS.length) { this.#outro(); return; }
+      this.#begin();
+      if (LESSONS[this.index].lift) this.bus.emit('input:respawn');
       return;
     }
     if (this.ui.runState === 'countdown') return;
-    const done = LESSONS[this.index].track(this.lesson, dt, view, input) ?? 0;
+    const done = this.#current.track(this.lesson, dt, view, input) ?? 0;
     this.ui.setPromptProgress(Math.max(0, Math.min(1, done)));
     if (done >= 1) {
       this.wait = DONE_PAUSE;
