@@ -32,6 +32,10 @@ const RELOCK_INTERVAL = 0.4;
 const valueOf = (button) => button?.value ?? (button?.pressed ? 1 : 0);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
+// Mouse travel in pixels, without a longer rest, that counts as reaching for the mouse and not as bumping the desk.
+const WAKE_MOUSE_MENU = 6, WAKE_MOUSE_GAME = 40;
+const MOUSE_REST = 300, MOUSE_SETTLE = 250; // ms
+
 /** Mostly linear near the centre for small corrections, progressively stronger towards the rim. */
 const curve = (m) => 0.55 * m + 0.45 * m * m * m;
 
@@ -70,6 +74,7 @@ export class InputManager {
   #mouse = { x: 0, y: 0 };
   #mouseLook = { x: 0, y: 0 };
   #mouseButtons = 0;
+  #mouseTravel = 0; #mouseTime = 0; #mouseQuiet = 0;
   #keySteer = { x: 0, y: 0 };
   #keyTuck = 0;
   #stick = { x: 0, y: 0 };
@@ -101,6 +106,7 @@ export class InputManager {
     on(window, 'blur', () => this.#blur());
     on(window, 'mousemove', (e) => this.#mouseMove(e));
     on(window, 'mousedown', (e) => this.#mouseDown(e));
+    on(window, 'wheel', () => this.#setDevice('keyboard'), { passive: true });
     on(window, 'mouseup', (e) => { this.#mouseButtons &= ~(1 << e.button); });
     on(window, 'contextmenu', (e) => { if (this.#context === 'game') e.preventDefault(); });
     on(document, 'pointerlockchange', () => this.#lockChange());
@@ -116,6 +122,7 @@ export class InputManager {
   dispose() {
     for (const off of this.#off.splice(0)) off();
     this.#releasePointer();
+    document.documentElement.classList.remove('pad-in-use');
   }
 
   setContext(context) {
@@ -197,7 +204,9 @@ export class InputManager {
       this.#seenPad = true;
       this.#navBlocked = true;
       for (let i = 0; i < 4; i++) this.#rest[i] = pad.axes[i] || 0;
-      this.#bus.emit('input:device', { device: this.device, connected: true });
+      // Connecting a controller is choosing it, unless the keyboard is being held right now.
+      if (this.device === 'keyboard' && !this.#keys.size) this.#setDevice('xbox');
+      else this.#bus.emit('input:device', { device: this.device, connected: true });
     }
     let active = false;
     // Buttons
@@ -342,7 +351,7 @@ export class InputManager {
     this.#keys.add(e.code);
     if (e.ctrlKey || e.altKey || e.metaKey) { this.#blockedKeys.add(e.code); return; }
     if (e.code === 'Escape' && this.#ignoreEscape) return;
-    if (USED_KEYS.has(e.code)) this.#setDevice('keyboard');
+    this.#setDevice('keyboard');
     if (this.#context === 'game') {
       const event = GAME_KEYS[e.code];
       if (event === 'input:pause') this.#pause();
@@ -362,11 +371,33 @@ export class InputManager {
 
   // --- Mouse --------------------------------------------------------------------------------------------------------------
 
+  /** True while the controller is steering or a button is held, so a nudged mouse cannot take a run over. */
+  #padBusy() {
+    if (!this.#pad) return false;
+    const { axes } = this.#pad;
+    return Math.hypot(axes[0] || 0, axes[1] || 0) > WAKE_MOVE || Math.hypot(axes[2] || 0, axes[3] || 0) > WAKE_MOVE || this.#held.includes(1);
+  }
+
+  /** Hands over from the controller to the mouse once it really travels. */
+  #wakeMouse(e) {
+    const now = performance.now();
+    // Letting go of a captured pointer makes the browser report a jump.
+    if (now < this.#mouseQuiet) return;
+    if (now - this.#mouseTime > MOUSE_REST) this.#mouseTravel = 0;
+    this.#mouseTime = now;
+    this.#mouseTravel += Math.hypot(e.movementX || 0, e.movementY || 0);
+    const game = this.#context === 'game';
+    if (game && this.#padBusy()) this.#mouseTravel = 0;
+    if (this.#mouseTravel < (game ? WAKE_MOUSE_GAME : WAKE_MOUSE_MENU)) return;
+    this.#setDevice('keyboard');
+    if (game) this.#requestPointer();
+  }
+
   #mouseMove(e) {
+    if (this.device === 'xbox') { this.#wakeMouse(e); return; }
     if (!this.#locked || this.#context !== 'game') return;
     // Some Windows drivers report one huge jump right after capture.
     const dx = clamp(e.movementX || 0, -150, 150), dy = clamp(e.movementY || 0, -150, 150);
-    if (Math.abs(dx) + Math.abs(dy) > 2) this.#setDevice('keyboard');
     const stick = this.#mouseButtons & 4 ? this.#mouseLook : this.#mouse;
     const scale = (this.#getSettings().sensitivity ?? 1) / MOUSE_RANGE;
     stick.x += dx * scale; stick.y += dy * scale;
@@ -375,8 +406,8 @@ export class InputManager {
   }
 
   #mouseDown(e) {
-    if (this.#context !== 'game') return;
     this.#setDevice('keyboard');
+    if (this.#context !== 'game') return;
     if (this.#locked) this.#mouseButtons |= 1 << e.button;
     else this.#requestPointer();
   }
@@ -428,12 +459,15 @@ export class InputManager {
     if (device === this.device) return;
     this.device = device;
     this.#mouse.x = this.#mouse.y = 0;
-    if (device === 'xbox') this.#releasePointer();
+    this.#mouseTravel = 0;
+    if (device === 'xbox') { this.#mouseQuiet = performance.now() + MOUSE_SETTLE; this.#releasePointer(); }
     this.#updateCursor();
     this.#bus.emit('input:device', { device, connected: this.connected });
   }
 
   #updateCursor() {
+    // ui.css hides the pointer everywhere, menus included, while the controller is in use.
+    document.documentElement.classList.toggle('pad-in-use', this.device === 'xbox');
     if (this.#element?.style) this.#element.style.cursor = this.#context === 'game' ? 'none' : '';
   }
 

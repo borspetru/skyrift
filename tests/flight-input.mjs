@@ -133,6 +133,26 @@ try {
     assert.deepEqual(r.real, ['input:device:xbox:true']); assert.ok(r.x > 0.7);
   });
 
+  await test('the pointer hides for the controller and returns for the mouse, in menus and in flight', async () => {
+    const look = () => page.evaluate(() => ({ device: sim.input.device, cursor: document.documentElement.classList.contains('pad-in-use') ? 'none' : 'shown', canvas: sim.input.device === 'xbox' ? 'none' : getComputedStyle(document.querySelector('canvas')).cursor }));
+    const settle = () => new Promise((r) => setTimeout(r, 350)), pad = 'press(0); step(); press(0, 0); step();';
+    await page.mouse.move(300, 300);
+    await go('input.setContext("menu"); plug(); step();');
+    assert.deepEqual(await look(), { device: 'xbox', cursor: 'none', canvas: 'none' }, 'connecting');
+    await settle(); await page.mouse.move(303, 300); await settle(); assert.equal((await look()).device, 'xbox', 'a nudge');
+    await page.mouse.move(330, 310);
+    let s = await look(); assert.equal(s.device, 'keyboard'); assert.notEqual(s.cursor, 'none');
+    await go(pad); assert.equal((await look()).cursor, 'none', 'a button');
+    await page.keyboard.press('KeyM'); assert.equal((await look()).device, 'keyboard', 'any key');
+    await go('axes(0.9, 0); step(); axes(0, 0); step();'); assert.equal((await look()).cursor, 'none', 'the stick');
+    await page.mouse.down(); await page.mouse.up(); assert.equal((await look()).device, 'keyboard', 'a click');
+    await go(pad); await page.mouse.wheel({ deltaY: 50 }); await settle(); assert.equal((await look()).device, 'keyboard', 'the wheel');
+    await go('step(0.2); input.setContext("game"); step(0.2);' + pad + 'axes(0.6, 0); step();'); await settle();
+    await page.mouse.move(420, 340); assert.equal((await look()).device, 'xbox', 'steering with the stick wins');
+    await go('axes(0, 0); step();'); await settle(); await page.mouse.move(500, 380);
+    s = await look(); assert.equal(s.device, 'keyboard', 'mouse in flight'); assert.equal(s.canvas, 'none', 'never a pointer in flight');
+  });
+
   await test('keyboard: steering ramps, W is nose down, tuck, actions, Space does nothing in flight', async () => {
     for (const k of ['KeyS', 'ArrowLeft', 'Space', 'ShiftLeft']) await page.keyboard.down(k);
     const r = await go('step(1 / 60); const a = { ...input.state }; step(0.6); return { a, b: { ...input.state } };');

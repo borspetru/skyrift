@@ -18,6 +18,10 @@
 /* One unit scales everything from 1280x720 to 4K. Ultrawide screens follow their height. */
 html { font-size: clamp(11.5px, min(calc(100vw / 120), calc(100vh / 67.5)), 48px); }
 
+/* With a controller in use there is no pointer, and a hidden one must not hover or click anything either. */
+html.pad-in-use, html.pad-in-use * { cursor: none !important; }
+html.pad-in-use .sr-ui * { pointer-events: none !important; }
+
 .sr-ui { position: fixed; inset: 0; overflow: hidden; pointer-events: none; color: var(--ink); font-family: "Segoe UI", sans-serif; font-size: 1.15rem; line-height: 1.4; user-select: none; -webkit-user-select: none; }
 .sr-ui *, .sr-ui *::before { box-sizing: border-box; }
 :where(.sr-ui) :where(h1, h2, h3, h4, p, ul) { margin: 0; padding: 0; font-weight: 400; list-style: none; }
