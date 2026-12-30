@@ -12,7 +12,7 @@ export default defineConfig({
   preview: { port: 5180, strictPort: false },
   optimizeDeps: {
     entries: ['index.html', 'tests/*.html'],
-    include: ['three', 'postprocessing', 'n8ao', 'three-mesh-bvh'],
+    include: ['three', 'postprocessing', 'n8ao', 'three-mesh-bvh', 'peerjs'],
   },
   build: { copyPublicDir: false, target: 'es2022', chunkSizeWarningLimit: 4000, assetsInlineLimit: 0 },
 });

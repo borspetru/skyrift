@@ -9,6 +9,10 @@ export const SCORING = {
   ringBoost: 0.5, boostRingBoost: 1, // seconds of automatic boost
   lowDistance: 5, lowSpeed: 25, lowDelay: 0.6, lowRate: 60,
   comboMax: 10, comboTime: 5, comboDecay: 1.5,
+  trickRepeat: [1, 0.6, 0.3, 0.15], // what the same trick is worth again and again
+  trickFresh: 12, // seconds that make up for one repeat, counted for each trick by itself
+  trickComboMax: 5, // tricks are a bonus: flying the course well stays worth more
+  trickCombo: 0.5, // tricks worth less than this do not feed the combo
   timeBonus: 25, // per second under the bronze time, in score attack
 };
 
@@ -22,6 +26,9 @@ export class Scoring {
     this.timer = 0;
     this.window = SCORING.comboTime;
     this.nearMisses = 0;
+    this.tricks = 0;
+    this.trickRuns = new Map(); // id -> { t, repeats }
+    this.trickShare = 1;
     this.lowTime = 0;
     this.lowTotal = 0;
     this.pass = { id: 0, min: Infinity, paid: false };
@@ -48,6 +55,19 @@ export class Scoring {
   ring(type) {
     const points = this.add(type === 'boost' ? SCORING.boostRing : type === 'finish' ? SCORING.finish : SCORING.ring);
     this.#raise();
+    return points;
+  }
+
+  /** A landed trick. `trickShare` then says what it was worth, so that boost and slow time can follow. */
+  trick(id, base, t) {
+    const { trickRepeat, trickFresh, trickCombo, trickComboMax } = SCORING, last = this.trickRuns.get(id);
+    const repeats = last ? Math.max(0, Math.min(trickRepeat.length - 1, last.repeats + 1 - Math.floor((t - last.t) / trickFresh))) : 0;
+    this.trickRuns.set(id, { t, repeats });
+    this.trickShare = trickRepeat[repeats];
+    this.tricks++;
+    const points = Math.round(base * this.trickShare * Math.min(this.combo, trickComboMax));
+    this.points += points;
+    if (this.trickShare >= trickCombo) this.#raise();
     return points;
   }
 

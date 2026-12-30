@@ -9,10 +9,10 @@ try {
   const page = await openPage(browser);
   const open = async (q) => {
     for (let attempt = 0; ; attempt++) {
-      await page.goto(url(q), { waitUntil: 'load' });
-      try { await page.waitForFunction('window.testReady', { timeout: 8000 }); break; } catch (err) {
+      try { await page.goto(url(q), { waitUntil: 'load' }); await page.waitForFunction('window.testReady', { timeout: 8000 }); break; } catch (err) {
         // Other people may be saving files that this page imports.
-        console.log('     page did not start', page.problems.splice(0));
+        console.log('     page did not start', err.message, page.problems.splice(0));
+        await pause(2000);
         if (attempt === 2) throw err;
       }
     }
@@ -25,11 +25,11 @@ try {
   // 1. Focus graph: from the default focus everything can be reached, and from everything the way back exists.
   for (const [w, h] of process.argv.includes('--quick') ? [] : [[1920, 1080], [1280, 720], [3440, 1440]]) {
     await page.setViewport({ width: w, height: h });
-    for (const q of ['title', 'welcome', 'quit', 'closed', 'courses', 'customise', 'settings', 'howto', 'credits', 'pause', 'results', 'fail', 'last', 'practice', 'error'].flatMap((s) => (s === 'courses' ? ['screen=courses', 'screen=courses&medals=0'] : [`screen=${s}`]))) {
+    for (const q of ['title', 'welcome', 'quit', 'closed', 'courses', 'customise', 'settings', 'howto', 'credits', 'pause', 'results', 'fail', 'last', 'practice', 'error', 'online', 'code', 'name', 'connecting', 'blocked', 'missing', 'version', 'lobby&room=host', 'lobby&room=guest', 'roundup&room=host', 'roundup&room=guest', 'leaveroom&room=host', 'pause&room=host'].flatMap((s) => (s === 'courses' ? ['screen=courses', 'screen=courses&medals=0'] : [`screen=${s}`]))) {
       await open(q);
       const res = await page.evaluate(() => {
         const { ui, bus } = window.test, nav = ui.nav, dirs = ['up', 'down', 'left', 'right'];
-        const tabs = ui.current === 'settings' ? ['tab:graphics', 'tab:controls', 'tab:audio', 'tab:accessibility'] : [null];
+        const tabs = ui.current === 'settings' ? ['tab:graphics', 'tab:controls', 'tab:buttons', 'tab:audio', 'tab:accessibility'] : [null];
         const out = [];
         for (const tab of tabs) {
           if (tab) document.querySelector(`[data-tab="${tab}"]`).click();
@@ -69,7 +69,7 @@ try {
     await open(q);
   };
   const press = async (i) => { await page.evaluate((n) => { window.pad.buttons[n] = { pressed: true, value: 1 }; }, i); await pause(60); await drawn(); await page.evaluate((n) => { window.pad.buttons[n] = { pressed: false, value: 0 }; }, i); await pause(60); };
-  const A = 0, B = 1, LB = 4, RB = 5, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
+  const A = 0, B = 1, X = 2, MENU = 9, LB = 4, RB = 5, UP = 12, DOWN = 13, LEFT = 14, RIGHT = 15;
   const state = () => page.evaluate(() => ({ screen: window.test.ui.current, focus: window.test.ui.nav.el?.dataset.focus, device: window.test.ui.root.dataset.device }));
   const last = (name) => page.evaluate((n) => window.test.events.filter((e) => e.name === n).at(-1)?.data ?? null, name);
   const at = async (screen, focus, text) => { const s = await state(); check(s.screen === screen && (focus === null || s.focus === focus), `${text}: ${s.screen}/${s.focus}`); };
@@ -90,7 +90,7 @@ try {
   await press(A);
   check(JSON.stringify(await last('cmd:play')) === '{"courseId":"cloud-gardens","mode":"score"}', 'starts the chosen course and mode');
   await press(B); await at('title', 'play', 'back to title');
-  await press(DOWN); await press(A); await at('customise', 'suit-signal', 'customise');
+  await press(DOWN); await press(A); await at('online', 'host', 'play online'); await press(B); await press(DOWN); await press(A); await at('customise', 'suit-signal', 'customise');
   await press(RIGHT); await press(RIGHT);
   check((await last('style:change')).suitId === 'suit-canopy', 'a locked suit can be previewed');
   await press(A);
@@ -104,18 +104,58 @@ try {
   check(JSON.stringify(await last('settings:change')) === '{"key":"preset","value":"medium"}', 'settings:change is sent');
   await press(DOWN); await press(DOWN); await press(A);
   check(await page.evaluate(() => { const s = window.test.save.settings; return s.ao === true && s.preset === 'custom'; }), 'one effect makes it custom');
+  // Leaving without confirming asks. B goes back to the settings, "Undo changes" puts the old ones back.
+  const kept = () => page.evaluate(() => { const t = window.test; return new t.SaveStore(t.storage).settings; });
+  const apply = () => page.evaluate(() => { const e = document.querySelector('.apply'); return { ready: e.classList.contains('is-ready'), text: e.lastElementChild.textContent }; });
+  check((await kept()).preset === 'high' && (await apply()).ready, 'nothing is saved yet, and the confirm button lights up');
+  await press(B); await at('settings', 'save', 'leaving asks first'); await press(X); await press(RB); await at('settings', 'save', 'which holds until it is answered');
+  await press(B); await at('settings', 'ao', 'B goes back to the same row'); check((await page.evaluate(() => window.test.save.settings.ao)) === true, 'with the changes still there');
+  await press(B); await press(DOWN); await at('settings', 'undo', 'undo is the second answer'); await press(A); await at('title', 'settings', 'undo leaves');
+  check(await page.evaluate(() => { const s = window.test.save.settings; return s.preset === 'high' && s.shadows === 2; }) && JSON.stringify(await last('settings:change')).includes('"key"'), 'and the old settings are back');
+  await press(A); await press(LEFT); await press(X); check((await kept()).preset === 'medium' && !(await apply()).ready && (await apply()).text === 'Settings saved', `X confirms: ${JSON.stringify(await apply())}`);
+  await press(X); check((await page.evaluate(() => document.querySelector('.help').textContent)).startsWith('Nothing to confirm'), 'X with nothing changed says so');
+  await press(RIGHT); await press(B); await press(A); await at('title', 'settings', 'save changes leaves'); check((await kept()).preset === 'high' && (await page.evaluate(() => document.querySelector('.toasts').textContent)).includes('Settings saved'), 'and keeps them');
+  await press(A); await press(B); await at('title', 'settings', 'no question when nothing changed');
+
+  // Assigning buttons with nothing but the controller.
+  const map = () => page.evaluate(() => window.test.save.settings.bindings), help = () => page.evaluate(() => document.querySelector('.help').textContent);
+  await press(A); await press(RB); await press(RB); await at('settings', 'bind-backflip', 'the buttons tab starts with the tricks');
+  const listening = () => page.evaluate(() => !!document.querySelector('.is-listening'));
+  await press(A); check(await listening(), 'A listens'); await press(A); check(!(await listening()) && (await map()).pad.backflip === 0, 'the same button changes nothing');
+  await press(A); await press(B); let m = await map(); check(m.pad.backflip === 1 && m.pad.twist === 0 && (await help()).includes('Swapped') && (await help()).includes('Twist'), `B is taken over, and it says so: ${await help()}`);
+  await at('settings', 'bind-backflip', 'the press did not also go back');
+  await press(A); await press(RB); check((await tab()) === 'tab:buttons' && (await map()).pad.backflip === 5, 'RB can be assigned without changing the tab');
+  await press(A); await press(DOWN); m = await map(); check(m.pad.backflip === DOWN, 'the d-pad too'); await at('settings', 'bind-backflip', 'without moving the selection');
+  await press(A); await press(7); check((await map()).pad.backflip === 7, 'and a trigger'); await press(A); await press(X); check((await map()).pad.backflip === X && (await apply()).ready, 'and X, without confirming');
+  await press(A); await press(MENU); check(!(await listening()) && (await map()).pad.backflip === X && (await state()).screen === 'settings', 'Menu cancels');
+  await press(A); await page.evaluate(() => { window.pad.axes[1] = 1; }); await pause(900); await at('settings', 'bind-backflip', 'the stick does nothing meanwhile'); await page.evaluate(() => { window.pad.axes[1] = 0; });
+  await pause(5600); check(!(await listening()), 'it gives up by itself after 6 seconds'); await press(DOWN); await at('settings', 'bind-twist', 'then the menu works again'); await press(UP);
+  const shown = () => page.evaluate(() => document.querySelector('.scr-settings [data-focus="bind-tuck"] .bind-key').textContent.replace(/Press.*/, ''));
+  await page.keyboard.press('ArrowDown', { delay: 60 }); await page.keyboard.press('ArrowDown', { delay: 60 }); await page.keyboard.press('ArrowDown', { delay: 60 }); await at('settings', 'bind-tuck', 'the keyboard');
+  await page.keyboard.press('Enter', { delay: 60 }); await page.keyboard.press('ControlLeft', { delay: 60 }); check(await listening() && (await help()).includes('cannot be used'), 'Ctrl is refused and it keeps listening');
+  await page.keyboard.press('KeyW', { delay: 60 }); m = await map(); check(m.keys.tuck === 'KeyW' && m.keys.noseDown === 'ShiftLeft' && (await shown()) === 'W', `W swaps with steering: ${await help()}`);
+  await page.keyboard.press('Enter', { delay: 60 }); await page.keyboard.press('Escape', { delay: 60 }); check(!(await listening()) && (await state()).screen === 'settings', 'Esc cancels and stays');
+  await page.keyboard.press('Enter', { delay: 60 }); await page.keyboard.press('KeyF', { delay: 60 }); check((await map()).keys.tuck === 'KeyF' && (await apply()).ready, 'F can be assigned without confirming');
+  check((await kept()).bindings.pad.backflip === 0, 'nothing of this is saved'); await page.keyboard.press('KeyF', { delay: 60 });
+  check((await kept()).bindings.pad.backflip === X && (await kept()).bindings.keys.tuck === 'KeyF', 'until it is confirmed with F');
+  await page.evaluate(() => window.test.ui.nav.focus(window.test.ui.nav.byKey('bind-left'))); await press(A); check(!(await listening()) && (await help()).includes('left stick'), 'steering stays on the stick');
+  await page.evaluate(() => window.test.ui.nav.focus(window.test.ui.nav.byKey('reset-buttons'))); await press(A); m = await map(); check(m.pad.backflip === 0 && m.keys.tuck === 'ShiftLeft', 'reset buttons'); await press(X);
   await press(B); await press(DOWN); await press(A); await at('howto', 'tutorial', 'how to play');
+  const signs = () => page.evaluate(() => { const td = (i) => [...document.querySelectorAll('.controls tbody tr')].find((r) => r.textContent.startsWith('Backflip')).children[i]; return td(1).querySelector('text')?.textContent + td(2).textContent; });
+  const first = await signs(); await page.evaluate(() => { const { bus, save } = window.test; save.setSetting('bindings', { pad: { backflip: 7 }, keys: { backflip: 'KeyG' } }); bus.emit('settings:change', { key: 'bindings', value: save.settings.bindings }); });
+  check(first === 'ASpace' && await signs() === 'RTG', `signs follow while they are on screen: ${first} > ${await signs()}`);
+  await page.evaluate(() => { const { bus, save } = window.test; save.resetSettings(); bus.emit('settings:change', { key: 'bindings', value: save.settings.bindings }); });
   await press(B); await press(DOWN); await press(A); await at('credits', 'credits', 'credits');
   await press(B); await at('title', 'credits', 'back from credits');
   await press(B); await at('title', 'credits', 'back on the title does nothing');
 
   // Every setting, with left/right and with A.
   const settingsResult = await page.evaluate(() => {
-    const { ui, bus, save } = window.test, missing = new Set(Object.keys(save.settings)), bad = [];
+    const { ui, bus, save } = window.test, missing = new Set(Object.keys(save.settings).filter((k) => k !== 'bindings')), bad = [];
     ui.show('settings');
     for (const tab of ['graphics', 'controls', 'audio', 'accessibility']) {
       document.querySelector(`[data-tab="tab:${tab}"]`).click();
-      for (const el of ui.nav.all().filter((e) => e.classList.contains('row') && !['reset', 'fullscreen'].includes(e.dataset.focus))) {
+      for (const el of ui.nav.all().filter((e) => e.classList.contains('row') && !['reset', 'fullscreen', 'apply'].includes(e.dataset.focus))) {
         const key = el.dataset.focus;
         missing.delete(key);
         ui.nav.focus(el);
@@ -128,13 +168,15 @@ try {
         }
       }
     }
+    save.setSetting('sensitivity', 1.5); save.setSetting('bindings', { pad: { backflip: 7 } });
     ui.nav.focus(ui.nav.byKey('reset')); bus.emit('ui:confirm');
-    const armed = save.settings.preset === 'custom' || save.settings.preset !== 'high' || save.settings.sensitivity !== 1;
-    bus.emit('ui:confirm');
-    return { missing: [...missing], bad, armed, reset: save.settings.preset === 'high' && save.settings.shadows === 2 };
+    const back = save.settings.preset === 'high' && save.settings.shadows === 2 && save.settings.sensitivity === 1 && save.settings.bindings.pad.backflip === 0;
+    const open = save.unsaved.includes('bindings') && save.unsaved.includes('sensitivity');
+    bus.emit('ui:apply');
+    return { missing: [...missing], bad, back, open, reset: !save.unsaved.length };
   });
   check(!settingsResult.missing.length && !settingsResult.bad.length, `every setting is listed and changes ${JSON.stringify(settingsResult)}`);
-  check(settingsResult.armed && settingsResult.reset, 'reset needs a second press, then works');
+  check(settingsResult.back && settingsResult.open && settingsResult.reset, 'reset puts back every setting and button, and is kept once confirmed');
 
   // 3. Pause, results, unplugging.
   await page.evaluate(() => { const t = window.test; t.events.length = 0; t.start('pause'); });
@@ -148,6 +190,8 @@ try {
   await page.evaluate(() => window.test.start('pause'));
   for (let k = 0; k < 3; k++) await press(DOWN);
   await press(A); await at('settings', 'preset', 'settings from pause'); await press(B); await at('pause', 'settings', 'and back to pause');
+  await press(A); await press(RIGHT); await press(B); await at('settings', 'save', 'from pause it asks too'); await press(A); await at('pause', 'settings', 'and then returns to pause');
+  await page.evaluate(() => window.test.save.resetSettings());
   await page.evaluate(() => { window.test.events.length = 0; window.test.start('fail'); });
   await press(A); check(!(await page.evaluate(() => window.test.events.some((e) => e.name === 'cmd:retry'))), 'results ignore a press in the first moment');
   await pause(700); await press(A); check(await page.evaluate(() => window.test.events.some((e) => e.name === 'cmd:retry')), 'then Retry works');
@@ -168,22 +212,25 @@ try {
 
   // 4. Keyboard and mouse.
   await page.evaluate(() => window.test.ui.nav.focus(window.test.ui.nav.byKey('play')));
-  await page.keyboard.press('ArrowDown', { delay: 60 }); await page.keyboard.press('Enter', { delay: 60 }); await pause(100);
+  for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown', { delay: 60 }); await page.keyboard.press('Enter', { delay: 60 }); await pause(100);
   await at('customise', null, 'keyboard opens customise'); await page.keyboard.press('Escape'); await pause(60);
   const click = async (sel) => { const p = await page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, sel); await page.mouse.move(p[0], p[1], { steps: 3 }); await page.mouse.click(p[0], p[1]); await pause(120); };
   await click('[data-focus="settings"]'); await at('settings', 'preset', 'mouse opens settings');
-  await page.keyboard.press('KeyE', { delay: 60 }); await page.keyboard.press('KeyE', { delay: 60 }); check(await tab() === 'tab:audio', 'E: next tab'); await at('settings', 'master', 'and its first row is ready');
-  await page.keyboard.press('KeyQ', { delay: 60 }); check(await tab() === 'tab:controls', 'Q: tab before'); await click('[data-tab="tab:audio"]'); check(await tab() === 'tab:audio', 'a click on a tab works');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('KeyE', { delay: 60 }); check(await tab() === 'tab:audio', 'E: next tab'); await at('settings', 'master', 'and its first row is ready');
+  await page.keyboard.press('KeyQ', { delay: 60 }); check(await tab() === 'tab:buttons', 'Q: tab before');
+  await click('[data-focus="bind-focus"] .bind-key'); check(await listening(), 'a click on a row listens'); await click('[data-focus="bind-twist"]'); check(!(await listening()), 'a second click means never mind'); await at('settings', 'bind-focus', 'and presses nothing');
+  await click('[data-focus="bind-focus"]'); await page.keyboard.press('KeyB', { delay: 60 }); check((await map()).keys.focus === 'KeyB', 'a key after a click'); await click('.apply'); check((await kept()).bindings.keys.focus === 'KeyB', 'a click confirms');
+  await click('[data-tab="tab:audio"]'); check(await tab() === 'tab:audio', 'a click on a tab works');
   await page.evaluate(() => window.test.save.setSetting('music', 1));
   await click('[data-focus="music"] .slider');
   check(Math.abs((await page.evaluate(() => window.test.save.settings.music)) - 0.5) < 0.06, 'mouse sets a slider');
-  await click('.seg-key'); check(await tab() === 'tab:controls', 'so does a click on the LB sign'); await click('[data-focus="invertY"]');
+  await click('.seg-key'); await click('.seg-key'); check(await tab() === 'tab:controls', 'so does a click on the LB sign'); await click('[data-focus="invertY"]');
   check(await page.evaluate(() => window.test.save.settings.invertY), 'mouse flips a switch once');
   await page.keyboard.press('Enter'); await pause(80);
   check(!(await page.evaluate(() => window.test.save.settings.invertY)), 'Enter after a click acts once');
   await page.keyboard.press('Space'); await pause(80);
   check(await page.evaluate(() => window.test.save.settings.invertY), 'Space after a click acts once');
-  await click('.prompts button.prompt'); await at('title', null, 'mouse Back works');
+  await click('.prompts button.prompt'); await at('settings', 'save', 'mouse Back asks'); await click('[data-focus="undo"]'); await at('title', null, 'and a click answers');
 
   // 4b. Full screen. Real browser full screen; Esc is sent to the page, not to the browser's own handling.
   await pad('screen=settings&input=1');
@@ -296,8 +343,11 @@ try {
       () => { for (let v = 30; v < 50; v++) go({ pitch: -0.6, speed: v }, { steerY: -1 }, 0.1); },
       () => go({ pitch: 0.4, vel: { y: 12 } }, { steerY: 1 }, 1.2),
       () => go({ tuck: 1 }, { tuck: 1 }, 1.2),
+      () => { go({ pitch: 0.6, vel: { y: 12 } }, {}, 1); if (t.step !== 4) log.push('backflip: climbing was enough'); bus.emit('trick:start', { id: 'backflip', dir: 1, duration: 1.15 }); go({}, {}, 1); bus.emit('trick:land', { id: 'backflip', points: 300 }); go({}, {}, 0.1); },
+      () => { bus.emit('trick:start', { id: 'twist', dir: 1, duration: 0.8 }); bus.emit('trick:cancel', { id: 'twist' }); go({}, {}, 0.5); if (t.step !== 5 || t.wait) log.push('twist: a broken one counted'); bus.emit('trick:land', { id: 'twist', points: 200 }); go({}, {}, 0.1); },
+      () => { bus.emit('focus:on', {}); go({}, {}, 1.4); },
       () => { bus.emit('run:ring', { index: 0, total: 9, type: 'normal' }); go({}, {}, 0.1); bus.emit('run:ring', { index: 1, total: 9, type: 'normal' }); go({}, {}, 0.1); },
-      () => { bus.emit('run:respawn'); go({}, {}, 0.2); if (t.step !== 5 || t.wait) log.push('respawn: a crash respawn counted'); bus.emit('input:respawn'); go({}, {}, 0.1); },
+      () => { bus.emit('run:respawn'); go({}, {}, 0.2); if (t.step !== 8 || t.wait) log.push('respawn: a crash respawn counted'); bus.emit('input:respawn'); go({}, {}, 0.1); },
     ];
     doing.forEach((act, i) => {
       go({}, {}, 3);
@@ -326,6 +376,19 @@ try {
   check(!tut.log.length && tut.done && tut.hidden, `tutorial advances only on real actions ${JSON.stringify(tut.log)}`);
   check(tut.swapped, `LT set to turn: its own lesson and progress ${JSON.stringify(tut.swapLog)}`);
   check(tut.offered && tut.skipped, 'tutorial can be skipped from pause');
+
+  // Online: a code typed with nothing but a controller, and the room's settings.
+  await pad('screen=code&input=1');
+  const tapPad = async (b) => { await page.evaluate((n) => { const x = window.pad.buttons[n]; x.pressed = x.touched = true; x.value = 1; }, b); await drawn(); await pause(60); await page.evaluate((n) => { const x = window.pad.buttons[n]; x.pressed = x.touched = false; x.value = 0; }, b); await drawn(); await pause(60); };
+  const typed = () => page.evaluate(() => document.querySelector('.typed').textContent);
+  await tapPad(0); await tapPad(15); await tapPad(0); // A, right, B: the room code had three characters already
+  check(await typed() === 'KM7AB', `a code typed with the controller (${await typed()})`);
+  await tapPad(0);
+  check(await page.evaluate(() => window.test.events.some((e) => e.name === 'cmd:online' && e.data.join === 'KM7AB')), 'the last letter leads to Join');
+  await pad('screen=lobby&room=host&input=1');
+  await tapPad(5); await tapPad(13); await tapPad(15);
+  const chosen = await page.evaluate(() => { const { room } = window.test.ui; return [room.mode, room.courseId].join(); });
+  check(chosen === 'score,red-canyon', `RB changes the mode, right the map (${chosen})`);
 
   // 6. HUD: arrow direction, cost per frame, layout work.
   await open('screen=hud');

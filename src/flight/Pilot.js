@@ -4,18 +4,17 @@
  * `object3D` stays at the world origin; `update()` moves the body inside it and leaves the trails in world space.
  */
 import {
-  BufferAttribute, BufferGeometry, Color, Group, Mesh, NormalBlending,
+  BufferAttribute, BufferGeometry, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, NormalBlending,
   Quaternion, ShaderMaterial, Vector3,
 } from 'three';
 import { PilotRig } from './pilotRig.js';
 import { buildStandIn } from './standInBody.js';
 import { Wingsuit } from './wingsuit.js';
 import { Trails } from './trails.js';
+import { TrickMotion } from './motions/TrickMotion.js';
+import { DEG, clamp, lerp, limb, thumb } from './motions/limbs.js';
 
-const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-const lerp = (a, b, t) => a + (b - a) * t;
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
-const DEG = Math.PI / 180;
 const _ice = new Color(0.55, 0.88, 1);
 const DEFAULT_STYLE = { suit: '#e2572b', trail: '#ffd23f' };
 
@@ -28,20 +27,10 @@ const G = 20;
 const FLEX_STEP = 1 / 120;
 
 /** Everything the pose depends on. Angles are derived from these in `applyPose`. */
-const makePose = () => ({ time: 0, tuck: 0, turn: 0, look: 0, pull: 0, wind: 0.3, stall: 0, first: 0, crash: 0, daze: 0, seed: 0, ...Object.fromEntries(FLEX.map(([k]) => [k, 0])) });
+const makePose = () => ({ time: 0, tuck: 0, turn: 0, look: 0, pull: 0, wind: 0.3, stall: 0, crash: 0, daze: 0, seed: 0, gather: 0, air: 0, ...Object.fromEntries(FLEX.map(([k]) => [k, 0])) });
 
 const _loose = new Vector3();
 const _dir = new Vector3(), _side = new Vector3(), _twist = new Vector3();
-
-/** Direction of a limb on side `s`: `angle` from straight back, `lift` towards the pilot's back. */
-function limb(s, angle, lift, out) {
-  return out.set(s * Math.sin(angle) * Math.cos(lift), Math.sin(lift), Math.cos(angle) * Math.cos(lift));
-}
-
-/** Thumbs lead when the arms are out, and turn to the ground when the arms lie along the body. */
-function thumb(back, amount) {
-  return _twist.set(0, -lerp(1, Math.max(0.05, Math.cos(back)), amount), -Math.sin(back) * amount);
-}
 
 /** Buffeting: fast and small, growing with speed; slow and large when stalled. */
 function buzz(pose, seed) {
@@ -76,9 +65,9 @@ function poseHead(rig, drive, amount, tilt, arch, look) {
   rig.aim(drive, _dir, _side);
 }
 
-/** Turns the pose parameters into limb directions. Pilot frame: head -Z, belly -Y, right +X. */
-function applyPose(rig, pose) {
-  const { tuck, turn, pull, first, crash } = pose;
+/** Turns the pose parameters into limb directions. Pilot frame: head -Z, belly -Y, right +X. `motion`: a trick on top. */
+function applyPose(rig, pose, motion = null) {
+  const { tuck, turn, pull, crash } = pose;
   const d = rig.drives, spread = 1 - tuck;
 
   // Torso: gentle arch, deeper when pulling up, flat when tucked or pushing down. Leans into the turn.
@@ -102,16 +91,14 @@ function applyPose(rig, pose) {
     // Arms: angle measured from straight back. Tucking sweeps them to the hips; the inside arm drops and draws in.
     let back = lerp(74 * DEG, 17 * DEG, tuck);
     back += (-into * 0.24 - 0.05 * Math.abs(turn)) * lerp(1, 0.3, tuck) + 0.16 * pull * spread + w * 0.5 - pose.sweep;
-    back = lerp(back, 164 * DEG - into * 0.04, first);
-    let rise = lerp(0.1, 0.02, tuck) - into * 0.2 * spread - 0.12 * Math.max(0, pull) * spread + w + (i ? pose.armR : pose.armL) * lerp(1, 0.35, tuck);
-    rise = lerp(rise, -0.1 - into * 0.05 + w, first);
+    const rise = lerp(0.1, 0.02, tuck) - into * 0.2 * spread - 0.12 * Math.max(0, pull) * spread + w + (i ? pose.armR : pose.armL) * lerp(1, 0.35, tuck);
     const bent = lerp(0.1, 0.04, tuck) + Math.max(0, into) * 0.16 * spread;
     // Limp, every joint swings by itself, but elbows and knees still only fold the way they can.
     const j = 5 + i * 6;
     const armOut = 1.5 + 0.55 * swing(pose, j), armUp = 0.15 + 0.7 * swing(pose, j + 1), elbow = 0.65 + 0.5 * swing(pose, j + 2);
-    rig.aim(d[`upperArm${side}`], slacken(pose, s, armOut, armUp, limb(s, back + bent * 0.5, rise, _dir)), thumb(back, 0.45));
-    rig.aim(d[`foreArm${side}`], slacken(pose, s, armOut + elbow, armUp - elbow * 0.6, limb(s, back - bent, rise - 0.03, _dir)), thumb(back, 0.8));
-    rig.aim(d[`hand${side}`], slacken(pose, s, armOut + elbow * 1.3, armUp - elbow * 0.6 - 0.4, limb(s, back - bent * 1.4, rise - 0.08 + w * 0.6, _dir)), thumb(back, 1));
+    rig.aim(d[`upperArm${side}`], slacken(pose, s, armOut, armUp, limb(s, back + bent * 0.5, rise, _dir)), thumb(back, 0.45, _twist));
+    rig.aim(d[`foreArm${side}`], slacken(pose, s, armOut + elbow, armUp - elbow * 0.6, limb(s, back - bent, rise - 0.03, _dir)), thumb(back, 0.8, _twist));
+    rig.aim(d[`hand${side}`], slacken(pose, s, armOut + elbow * 1.3, armUp - elbow * 0.6 - 0.4, limb(s, back - bent * 1.4, rise - 0.08 + w * 0.6, _dir)), thumb(back, 1, _twist));
 
     // Legs: apart to stretch the leg wing, together when tucked. The outside leg kicks out in a turn.
     const l = buzz(pose, 7 + s);
@@ -127,20 +114,29 @@ function applyPose(rig, pose) {
   }
 
   rig.hipsTarget.set(0, -0.02 - 0.03 * pull, 0.22);
+  motion?.pose();
   rig.solve();
 }
+
+/** Worn by the whole body in first person: nothing to see, but the shadow stays. */
+const unseen = new MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: DoubleSide });
+unseen.name = 'pilot-unseen';
 
 export class Pilot {
   #assets; #materials;
   #pose = makePose();
   #quat = new Quaternion();
   #tipL = new Vector3(); #tipR = new Vector3();
+  #calmL = new Vector3(); #calmR = new Vector3();          // wing tips in plain flight, body frame
+  #lastPos = new Vector3();
   #style = { ...DEFAULT_STYLE };
   #ghosts = [];
   #firstPerson = false;
   #crashed = false;
+  #shadow = true;
   #slots = new Map();
-  #helmet = [];
+  #worn = new Map();                                       // mesh -> its visible material
+  #motion;
   #flexRate = Object.fromEntries(FLEX.map(([k]) => [k, 0]));
   #flexGoal = Object.fromEntries(FLEX.map(([k]) => [k, 0]));
   #vel = new Vector3(); #accel = new Vector3(); #axis = new Vector3();
@@ -160,6 +156,11 @@ export class Pilot {
     this.object3D.add(this.trails.left.mesh, this.trails.right.mesh);
     this.setStyle(DEFAULT_STYLE);
 
+    this.model.traverse((o) => { if (o.isMesh) this.#worn.set(o, o.material); });
+    for (const p of this.wingsuit.panels) this.#worn.set(p.mesh, p.mesh.material);
+
+    const plain = makePose();
+    this.#motion = new TrickMotion(this.rig, () => applyPose(this.rig, plain));
     applyPose(this.rig, this.#pose);
     this.wingsuit.update(this.rig, this.#pose);
   }
@@ -180,7 +181,6 @@ export class Pilot {
       if (!o.isMesh) return;
       o.frustumCulled = false;          // bounds of a posed skeleton are not worth tracking for one character
       o.castShadow = o.receiveShadow = true;
-      if (/helmet|visor/i.test(o.name)) this.#helmet.push(o);
       o.material = Array.isArray(o.material) ? o.material.map((m) => this.#prepare(m)) : this.#prepare(o.material);
     });
   }
@@ -222,12 +222,21 @@ export class Pilot {
     for (const g of this.#ghosts) g.tint(this.#style.trail);
   }
 
-  /** Hides the head and helmet so the camera can sit inside, and brings the arms forward into view. */
+  /** The camera sits in the helmet: body and wings become invisible, whatever they do, and only throw their shadow. */
   setFirstPerson(on) {
     this.#firstPerson = !!on;
-    this.rig.bones.head.scale.setScalar(on ? 0.0001 : 1);
-    for (const o of this.#helmet) o.visible = !on;
+    for (const [mesh, material] of this.#worn) mesh.material = on ? unseen : material;
   }
+
+  /** Far away nobody sees the shadow, but it still costs drawing the whole body again. */
+  setShadow(on) {
+    if (on === this.#shadow) return;
+    this.#shadow = on;
+    for (const mesh of this.#worn.keys()) mesh.castShadow = on;
+  }
+
+  /** What the body is doing, every frame before `update`: null, or { id: 'backflip'|'twist', time, duration, dir }. */
+  setTrick(trick) { this.#motion.set(trick); }
 
   /** Goes limp after a crash: loose limbs, collapsed fabric. `false` blends back into the flying pose. */
   setCrashed(on) {
@@ -261,6 +270,7 @@ export class Pilot {
     goal.trail = clamp(this.#turnRate * 0.16 + this.#rollRate * 0.02, -0.3, 0.3);
     goal.back = load * 0.045;
     goal.nod = load * 0.09;
+    this.#throw(goal);
     for (let left = Math.min(dt, 0.1); left > 1e-6; left -= FLEX_STEP) {
       const h = Math.min(left, FLEX_STEP);
       for (const [k, w, damping] of FLEX) {
@@ -270,8 +280,28 @@ export class Pilot {
     }
   }
 
+  /** A trick throws the limbs about: they lag when the turn starts and swing on when it stops. */
+  #throw(goal) {
+    const m = this.#motion;
+    if (!m.active) return;
+    if (m.id === 'backflip') {
+      const jolt = clamp(m.accel * 0.0028, -0.25, 0.25);
+      goal.legs += jolt; goal.back -= jolt * 0.35; goal.nod += jolt * 0.5;
+      const caught = Math.max(0, -jolt);                   // spread arms catch the air and are pressed back
+      goal.armL += caught; goal.armR += caught; goal.sweep -= caught * 0.4;
+    } else {
+      const jolt = clamp(m.accel * 0.002, -0.28, 0.28) * m.dir;
+      goal.armL += jolt; goal.armR -= jolt; goal.trail += jolt * 0.4;
+    }
+  }
+
   update(dt, view) {
-    const p = this.#pose;
+    const p = this.#pose, motion = this.#motion;
+    // A jump is a new start somewhere else, not something to finish a trick across.
+    if (this.#lastPos.distanceTo(view.pos) > view.speed * dt * 2 + 3) motion.reset();
+    this.#lastPos.copy(view.pos);
+    motion.update(dt);
+    p.gather = motion.gather; p.air = motion.air;
     this.#flex(dt, view);
     p.look += (clamp(view.steerX, -1, 1) - p.look) * ease(14, dt);
     p.time += dt;
@@ -283,21 +313,27 @@ export class Pilot {
     p.crash += ((this.#crashed ? 1 : 0) - p.crash) * ease(this.#crashed ? 22 : 9, dt);
     // Violent at first, then the swinging tires.
     p.daze += dt * (0.45 + 0.75 * Math.exp(-p.daze * 2));
-    p.first += ((this.#firstPerson ? 1 : 0) - p.first) * ease(10, dt);
-    applyPose(this.rig, p);
+    applyPose(this.rig, p, motion);
     this.wingsuit.update(this.rig, p);
 
-    this.body.position.copy(view.pos);
     // The body leads the bank slightly and rides the bumps at speed.
     const shake = 0.004 + 0.012 * p.wind * p.wind;
     // Nobody holds perfectly still in moving air: slow, uneven wobbles that the pilot keeps correcting.
     const t = p.time, sway = (0.008 + 0.012 * p.wind) * (1 - 0.4 * p.tuck);
     const wobble = (a, b, c) => Math.sin(t * a + c) * 0.6 + Math.sin(t * b + c * 1.9) * 0.4;
     this.#quat.set(Math.sin(t * 23) * shake * 0.5 + wobble(1.9, 3.1, 0) * sway * 0.7, wobble(1.3, 2.3, 2) * sway * 0.6, Math.sin(t * 17 + 1) * shake - p.turn * 0.05 + wobble(1.7, 2.9, 4) * sway, 1).normalize();
-    this.body.quaternion.copy(view.quat).multiply(this.#quat);
+    const base = this.#quat.premultiply(view.quat);
+    this.body.position.copy(motion.offset).applyQuaternion(base).add(view.pos);
+    this.body.quaternion.copy(base).multiply(motion.turn);
 
-    this.#tipL.copy(this.wingsuit.tipL).applyQuaternion(this.body.quaternion).add(view.pos);
-    this.#tipR.copy(this.wingsuit.tipR).applyQuaternion(this.body.quaternion).add(view.pos);
+    if (!motion.active) { this.#calmL.copy(this.wingsuit.tipL); this.#calmR.copy(this.wingsuit.tipR); }
+    if (this.#firstPerson) { // a trail whirling round the lens would be all one sees
+      this.#tipL.copy(this.#calmL).applyQuaternion(base).add(view.pos);
+      this.#tipR.copy(this.#calmR).applyQuaternion(base).add(view.pos);
+    } else {
+      this.#tipL.copy(this.wingsuit.tipL).applyQuaternion(this.body.quaternion).add(this.body.position);
+      this.#tipR.copy(this.wingsuit.tipR).applyQuaternion(this.body.quaternion).add(this.body.position);
+    }
     this.trails.update(dt, view, this.#tipL, this.#tipR, p.turn);
   }
 
@@ -345,7 +381,7 @@ export class Pilot {
     geometry.setAttribute('tuckedPosition', tucked.attributes.position);
     geometry.setAttribute('tuckedNormal', tucked.attributes.normal);
     this.setFirstPerson(first);
-    applyPose(this.rig, this.#pose);
+    applyPose(this.rig, this.#pose, this.#motion);
     this.wingsuit.update(this.rig, this.#pose);
 
     const material = new ShaderMaterial({

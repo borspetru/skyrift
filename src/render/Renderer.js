@@ -9,6 +9,7 @@ import { PlanarReflections } from './reflections.js';
 import { Effects } from './fx.js';
 import { Post } from './post.js';
 import { Cover } from './cover.js';
+import { WarmUp } from './warmup.js';
 import { GpuTimer, AutoResolution, resolveQuality } from './quality.js';
 
 patchChunks(); // before any material can compile
@@ -68,6 +69,8 @@ export class Renderer {
     this.course = null;
     this.sunColor = new THREE.Color();
     this.scale = 1; this.lost = false;
+    this.preparing = false; // while a course is being prepared nothing else may draw: that would wait for unfinished shaders
+    this.warmth = new WarmUp(this, (dt, view) => { this.warming = true; try { this.#draw(dt, view); } finally { this.warming = false; } });
 
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
     canvas.addEventListener('webglcontextrestored', () => this.#restore());
@@ -90,6 +93,8 @@ export class Renderer {
     this.course = course;
     this.scene.add(course.group);
     this.materials.adopt(this.scene);
+    // A light that only some passes see makes three.js choose every shader again, twice per frame
+    course.group.traverse((o) => { if (o.isLight) o.layers.enableAll(); });
     const env = course.def.env ?? DEFAULT_ENV;
     let hdri = null, background = null;
     if (env.hdri && course.assets) {
@@ -171,7 +176,10 @@ export class Renderer {
 
   /** @param {number} dt seconds since the last frame, 0 while paused @param {object|null} view FlightState */
   render(dt, view = null) {
-    if (this.lost) return;
+    if (!this.lost && !this.preparing) this.#draw(dt, view);
+  }
+
+  #draw(dt, view) {
     const t0 = performance.now(), s = this.stats, { webgl, camera } = this;
     if (this.lastT) {
       const ms = Math.min(t0 - this.lastT, 250);
@@ -233,31 +241,21 @@ export class Renderer {
     this.sky.mesh.visible = true;
   }
 
-  /** Compiles every shader and uploads every texture the course will need, so nothing stutters in play. */
-  async warmUp() {
+  /**
+   * Compiles every shader and hands over every texture and mesh the course needs, so nothing stutters in play (see warmup.js).
+   * The page keeps running meanwhile, but render() draws nothing until this is done.
+   */
+  async warmUp(onProgress) {
     if (this.lost) return;
-    const { webgl, scene, camera, post } = this;
-    webgl.setRenderTarget(post.hdr);
-    camera.layers.enableAll();
-    scene.updateMatrixWorld();
-    const compiled = webgl.compileAsync(scene, camera); // covers hidden objects too
-    camera.layers.set(LAYER.WORLD);
-    try { await compiled; } catch (err) { console.warn('Shader warm-up', err); }
-    // compileAsync leaves the driver work for the first draw: do one complete frame with nothing culled
-    const wasAuto = this.auto.cool;
-    this.shadows.invalidate();
-    for (let i = 0; i < 2; i++) {
-      this.warming = true;
-      try { this.render(0, null); } finally { this.warming = false; }
-      await new Promise((r) => setTimeout(r, 0));
-    }
-    const px = new Uint8Array(4), gl = webgl.getContext();
-    webgl.setRenderTarget(null);
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // waits until the GPU has really finished
-    this.auto.cool = Math.max(wasAuto, 90);
+    this.preparing = true;
+    try { await this.warmth.run(onProgress); } catch (err) { console.warn('Warm-up', err); } finally { this.preparing = false; }
+    this.auto.cool = Math.max(this.auto.cool, 90);
     this.timer.reset(); this.lastT = 0;
-    this.shadows.invalidate(); post.resetHistory();
+    this.shadows.invalidate(); this.post.resetHistory();
   }
+
+  /** Resolves once frames come smoothly (or after `within` ms at the latest, so that a slow machine is never kept waiting). */
+  settled(frames, within) { return this.warmth.settled(frames, within); }
 
   /**
    * For one warm-up frame: draws hidden effects, unused levels of detail and everything off screen. Must be undone in the same

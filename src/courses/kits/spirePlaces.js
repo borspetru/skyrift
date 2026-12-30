@@ -21,7 +21,7 @@ export function towerRadius(y) {
 }
 
 /** The Spire: masonry patched with iron plate, buttressed, banded, and torn open wherever the course passes. */
-export function tower(w, lines) {
+export function* tower(w, lines) {
   const { ctx } = w, { noise } = ctx, near = [];
   for (const l of lines) for (const p of new GuidePath(l, 5).points) if (Math.hypot(p.x, p.z) < 150) near.push(p);
   const open = (x, y, z) => {
@@ -40,10 +40,11 @@ export function tower(w, lines) {
   };
   const tint = (x, y, z) => 0.78 + 0.4 * noise.noise3(x / 9, y / 7, z / 9) + 0.12 * noise.noise3(x / 60, y / 60, z / 60);
   const parts = [[250, HOLLOW.y0, null], [HOLLOW.y0, HOLLOW.y1, HOLLOW.r], [HOLLOW.y1, HALL.y0, null], [HALL.y0, HALL.y1, HALL.r], [HALL.y1, 1035, null], [1035, 1110, null]];
-  parts.forEach(([y0, y1, r], i) => w.use(`tower${i >> 1}`).shell({ y0, y1, step: 5, n: 108, outer, inner: r ? (y, a) => r + 1.2 * noise.noise3(Math.cos(a) * 5 + 9, y / 12, Math.sin(a) * 5) : null, open, pick, tint }));
+  for (const [i, [y0, y1, r]] of parts.entries()) { yield; w.use(`tower${i >> 1}`).shell({ y0, y1, step: 5, n: 108, outer, inner: r ? (y, a) => r + 1.2 * noise.noise3(Math.cos(a) * 5 + 9, y / 12, Math.sin(a) * 5) : null, open, pick, tint }); }
   w.use('tower2').disc('plate', 1110, 26);
   w.done();
   for (const { y0, y1, r } of [HALL, HOLLOW]) { w.use(y0 > 700 ? 'hall' : 'hollow').disc('plate', y0, r + 2, { col: [0.8, 0.8, 0.8] }); w.disc('plate', y1, r + 2, { up: -1, col: [0.7, 0.7, 0.7] }); }
+  yield;
   w.done();
 
   // Crown: broken fingers of iron around a mast that draws the lightning.
@@ -57,6 +58,7 @@ export function tower(w, lines) {
   for (const y of [1180, 1230]) w.lamp([0, y, 0], { size: 1.2, range: 60 });
   w.done();
 
+  yield;
   // Outside: pipes, gantries and lit windows, all kept clear of the line.
   const r = ctx.rng.fork('skin'), free = (x, y, z, d) => ctx.clearance([x, y, z]) > d;
   for (let i = 0; i < 26; i++) {
@@ -277,7 +279,7 @@ export function gusts(w) {
 }
 
 /** Black crags in a boiling sea, split by the gorge of the last dive. */
-export function cliffs(w, path) {
+export function* cliffs(w, path) {
   const { ctx } = w, { noise } = ctx, line = new GuidePath(path, 12).points.filter((p) => p.y < 640), dive = line.filter((p) => p.y < 400 && p.x < 20);
   const nearest = (list, x, z) => { let d = Infinity, y = 0; for (const p of list) { const k = (p.x - x) ** 2 + (p.z - z) ** 2; if (k < d) { d = k; y = p.y; } } return [Math.sqrt(d), y]; };
   const cx = -150, cz = -120;
@@ -297,6 +299,7 @@ export function cliffs(w, path) {
   const ground = new Mesh(heightfieldGeometry({ width: 1500, depth: 1300, cell: 10, height }), w.mats.rock);
   ground.position.set(cx, 0, cz);
   ctx.addMesh(ground);
+  yield;
   const sea = new PlaneGeometry(9000, 9000).rotateX(-Math.PI / 2);
   const water = ctx.fx.createWater({ geometry: sea, size: 9000, color: '#16242c', planar: false });
   water.object3D.position.set(0, 0, 0);
@@ -323,6 +326,7 @@ export function cliffs(w, path) {
   }
   boomHoop(w, [63, 402.5, -340], [-0.98, -0.15, -0.15], [[74, 330, -372], [50, 330, -376]]);
 
+  yield;
   // Sea stacks and the last arch, with the finish beneath it.
   const rockMesh = (g, pos = [0, 0, 0], yaw = 0) => { const k = new Mesh(g, w.mats.rock); k.position.set(...pos); k.rotation.y = yaw; ctx.addMesh(k); };
   rockMesh(archGeometry({ noise, span: 104, height: 140, thickness: 17, key: 3, sink: 12 }), [-562, -6, -312], Math.PI / 2 + 0.1);

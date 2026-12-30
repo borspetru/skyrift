@@ -82,6 +82,45 @@ export class Sfx {
     burst(this.ctx, pan, this.noises.pink, { freq: 2100, glide: 380, glideTime: 0.3, q: 1.2, t: t + 0.1, gain: 0.6 + 0.5 * close, attack: 0.03, fall: 0.32, offset: this.rng() * 3 });
   }
 
+  /** The body cuts through the air: one long swoop over the head for a flip, two quick ones from side to side for a twist. */
+  trick(id, dir = 1, duration = 1) {
+    this.trickStop();
+    const { ctx } = this, t = this.now, pan = ctx.createStereoPanner(), out = gainNode(ctx, 1, pan);
+    pan.connect(this.world);
+    const twist = id === 'twist', turns = twist ? 2 : 1, length = duration / turns;
+    if (twist) for (let i = 0; i <= 4; i++) pan.pan[i ? 'linearRampToValueAtTime' : 'setValueAtTime'](dir * (i % 2 ? 0.6 : -0.6), t + (i / 4) * duration);
+    for (let i = 0; i < turns; i++) {
+      const at = t + i * length, up = length * 0.45, low = twist ? 520 : 320, high = twist ? 2600 : 1900;
+      burst(ctx, out, this.noises.pink, { freq: low, glide: high, glideTime: up, q: 1.1, t: at, gain: 0.8 - i * 0.2, attack: up, fall: 0.12, offset: this.rng() * 3 });
+      burst(ctx, out, this.noises.pink, { freq: high, glide: low * 0.8, glideTime: length * 0.55, q: 0.9, t: at + up, gain: 0.8 - i * 0.2, attack: 0.05, fall: length * 0.6, offset: this.rng() * 3 });
+    }
+    this.trickOut = out;
+  }
+
+  trickStop() {
+    this.trickOut?.gain.setTargetAtTime(0, this.now, 0.04);
+    this.trickOut = null;
+  }
+
+  /** Wings snap open again: a slap of fabric, a push of air and two notes of the course's chime. */
+  trickLand(id) {
+    const { ctx } = this, t = this.now, top = id === 'backflip' ? 6 : 4;
+    this.trickOut = null; // it has nearly faded by itself
+    burst(ctx, this.world, this.noises.pink, { freq: 900, glide: 420, glideTime: 0.08, q: 0.7, t, gain: 0.8, attack: 0.002, fall: 0.1, offset: this.rng() * 3 });
+    tone(ctx, this.world, { freq: 150, glide: 62, glideTime: 0.16, t, gain: 0.42, attack: 0.004, fall: 0.24 });
+    bell(ctx, this.shine, { freq: this.note(top), t: t + 0.03, gain: 0.17, fall: 0.8 });
+    bell(ctx, this.shine, { freq: this.note(top + 2), t: t + 0.11, gain: 0.17, fall: 1.1 });
+  }
+
+  /** Time sinks and rises again, like a record being held and let go. */
+  slowTime(on) {
+    const { ctx } = this, t = this.now, [from, to] = on ? [330, 82] : [98, 294];
+    tone(ctx, this.shine, { type: 'triangle', freq: from, glide: to, glideTime: on ? 0.5 : 0.3, t, gain: 0.3, attack: 0.02, hold: 0.1, fall: on ? 0.8 : 0.35 });
+    tone(ctx, this.shine, { freq: from * 1.5, glide: to * 1.5, glideTime: on ? 0.5 : 0.3, t, gain: 0.14, attack: 0.02, hold: 0.1, fall: on ? 0.8 : 0.35 });
+    burst(ctx, this.world, this.noises.pink, { freq: on ? 1800 : 260, glide: on ? 180 : 2000, glideTime: 0.4, q: 0.9, t, gain: 0.5, attack: on ? 0.02 : 0.2, fall: 0.35, offset: this.rng() * 3 });
+    if (on) tone(ctx, this.world, { freq: 62, glide: 44, glideTime: 0.6, t, gain: 0.45, attack: 0.02, fall: 0.8 });
+  }
+
   combo(n) {
     if (n < 2) return;
     bell(this.ctx, this.shine, { freq: this.note(Math.min(12, n + 3)), t: this.now + 0.05, gain: 0.1, fall: 0.35, ratio: 2, depth: 0.7 });

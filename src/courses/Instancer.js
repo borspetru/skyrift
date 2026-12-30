@@ -37,9 +37,9 @@ export class Instancer {
     b.matrices.push(matrix.clone());
   }
 
-  /** Creates the GPU objects for everything added since the last call. */
-  build() {
-    for (const [key, { model, opts, matrices }] of this.pending) if (model.lods.length) this.#batch(key, model, opts, matrices);
+  /** Creates the GPU objects for everything added since the last call. A generator, so that loading can pause between models. */
+  *build() {
+    for (const [key, { model, opts, matrices }] of this.pending) if (model.lods.length) { this.#batch(key, model, opts, matrices); yield; }
     this.pending.clear();
   }
 

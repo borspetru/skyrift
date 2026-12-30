@@ -18,7 +18,8 @@ class MemoryStorage {
 
 const params = new URLSearchParams(location.search);
 const bus = new EventBus();
-const save = new SaveStore(new MemoryStorage());
+const storage = new MemoryStorage();
+const save = new SaveStore(storage);
 const events = [];
 const emit = bus.emit.bind(bus);
 bus.emit = (name, data) => { events.push({ name, data }); emit(name, data); };
@@ -44,7 +45,19 @@ if (params.get('screen') === 'results') {
   save.submit({ ...result, time: 78.9, medal: 'silver', splits });
   save.submit(result);
 }
+// An online room without a network: 6 players, the longest names, one of them still flying.
+function pretend(host) {
+  const names = ['WWWWWWWWWWWW', 'Ștefan', 'Mia', 'Leo', 'Noor', 'Kai'], id = host ? 0 : 2;
+  const players = names.map((name, i) => ({ id: i, name, suit: ['suit-ember', 'suit-glacier', 'suit-canopy'][i % 3], trail: 'trail-sun', phase: screenName === 'roundup' ? (i === 4 ? 'flying' : 'done') : 'lobby',
+    result: screenName === 'roundup' && i !== 4 ? { time: 70 + i * 3.21, score: 21000 - i * 900, medal: [null, 'gold', 'silver'][i % 3], crashes: i, tricks: i * 2 } : null }));
+  return { code: 'KM7PX', host, id, players, courseId: 'cloud-gardens', mode: 'time', stage: 'lobby', self: players[id], others: players.filter((p) => p.id !== id),
+    choose(o) { Object.assign(this, o); bus.emit('net:room', {}); }, launch() { bus.emit('test:launch'); }, toLobby() { bus.emit('test:lobby'); } };
+}
+const screenName = params.get('screen');
+if (params.get('room')) ui.room = pretend(params.get('room') === 'host');
 const DATA = {
+  code: { kind: 'code', value: 'KM7' }, name: { kind: 'name' }, connecting: { join: 'KM7PX' }, blocked: { why: 'blocked', join: 'KM7PX', code: 'KM7PX' }, missing: { why: 'missing', join: 'KM7PX', code: 'KM7PX' }, version: { why: 'version' },
+  roundup: { result: { ...result, time: 76.42 } },
   loading: { courseId: 'red-canyon', mode: 'time' }, boot: {},
   pause: { courseId: 'red-canyon', mode: 'time' },
   results: { result },
@@ -54,7 +67,7 @@ const DATA = {
   practice: { result: { ...result, mode: 'practice', courseId: 'cloud-gardens', medal: null, unlocked: [] } },
   error: { message: "WebGL context could not be created (test message)" },
 };
-const ALIAS = { boot: 'loading', score: 'results', fail: 'results', last: 'results', practice: 'results' };
+const ALIAS = { boot: 'loading', score: 'results', fail: 'results', last: 'results', practice: 'results', code: 'keypad', name: 'keypad', blocked: 'connecting', missing: 'connecting', version: 'connecting' };
 
 const camera = new PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 5000);
 const hud = {
@@ -91,7 +104,7 @@ if (screen === 'hud') {
 } else start(screen);
 
 window.test = {
-  ui, bus, save, input, courseInfo, COURSE_IDS, hud, events, camera, start, Tutorial, AudioEngine, RING_AT,
+  ui, bus, save, storage, SaveStore, input, courseInfo, COURSE_IDS, hud, events, camera, start, Tutorial, AudioEngine, RING_AT,
   setLive(on) { live = on; },
 };
 window.testReady = true;

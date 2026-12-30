@@ -34,6 +34,25 @@ const LESSONS = [
     },
   },
   {
+    // Tricks need height, so these three start again from the last checkpoint.
+    title: 'Backflip', action: 'backflip', lift: true, text: 'Dive, pull up steeply, then press it.',
+    track(l, dt, view) {
+      if (view.vel.y > 0) l.a = Math.max(l.a, view.pitch / 0.4);
+      return trick(l, 'backflip');
+    },
+  },
+  {
+    title: 'Twist', action: 'twist', text: 'Dive for speed, turn hard, and press it while you are leaning.',
+    track(l, dt, view) {
+      l.a = Math.max(l.a, Math.abs(view.roll) / 0.7);
+      return trick(l, 'twist');
+    },
+  },
+  {
+    title: 'Slow time', action: 'focus', text: 'Press to slow the world. Tricks and rings fill the bar.',
+    track(l, dt) { if (l.slow) l.a += dt; return l.a / 1.2; },
+  },
+  {
     // The drills before this cost height, so it starts from the last checkpoint: nobody has to climb to the rings.
     title: 'Fly the rings', lift: true, text: 'Back up high! Each ring gives you a burst of speed. Fly through two. An orange arrow points to any you cannot see.',
     track(l) { return l.rings / 2; },
@@ -43,6 +62,8 @@ const LESSONS = [
     track(l) { return l.respawns; },
   },
 ];
+/** A trick lesson: getting into position is the first half, doing it the rest. */
+const trick = (l, id) => (l.landed === id ? 1 : l.doing === id ? 0.75 : Math.min(0.5, l.a * 0.5));
 /** With inverted controls the opposite push lifts the nose. */
 const SWAP = { noseDown: 'noseUp', noseUp: 'noseDown' };
 const DONE_PAUSE = 0.9;
@@ -65,6 +86,10 @@ export class Tutorial {
     this.finished = false;
     this.offs = [
       bus.on('run:ring', () => { if (this.lesson) this.lesson.rings++; }),
+      bus.on('trick:start', ({ id }) => { if (this.lesson) this.lesson.doing = id; }),
+      bus.on('trick:cancel', () => { if (this.lesson) this.lesson.doing = null; }),
+      bus.on('trick:land', ({ id }) => { if (this.lesson) this.lesson.landed = id; }),
+      bus.on('focus:on', () => { if (this.lesson) this.lesson.slow = true; }),
       // Respawning by hand and after a crash both arrive as run:respawn; only the player's own press counts.
       bus.on('input:respawn', () => { if (this.lesson && !this.wait) this.lesson.respawns = 1; }),
       // Changing the controls halfway through rewrites the lesson on screen.
@@ -86,7 +111,7 @@ export class Tutorial {
   }
 
   #begin() {
-    this.lesson = { a: 0, b: 0, from: 0, rings: 0, respawns: 0 };
+    this.lesson = { a: 0, b: 0, from: 0, rings: 0, respawns: 0, doing: null, landed: null, slow: false };
     const { title, text, action: plain } = this.#current;
     const action = this.ui.save.settings.invertY ? SWAP[plain] ?? plain : plain;
     this.ui.showPrompt({ title, text, action, step: this.index + 1, steps: LESSONS.length });

@@ -55,7 +55,7 @@ if (id === 'cloud-gardens') {
 const JUMP = 0.75; // m the arm may change in one frame before it counts as a jump
 
 function fly({ line, profile = 'fast', mode = 'practice', seed = 1, look = null, seconds = 100 }) {
-  const flight = new FlightModel(), session = new Session({ bus: new EventBus(), course, flight, mode });
+  const flight = new FlightModel(), session = new Session({ bus: new EventBus(), course, flight, mode, bounce: mode === 'practice' });
   const player = new SimulatedPlayer(line, course, PROFILES[profile], seed);
   const camera = new PerspectiveCamera(62, ASPECT, NEAR, 6000), rig = new CameraRig(camera, { getSettings: () => ({ cameraShake: 1 }) });
   rig.setCollision(world);
@@ -77,7 +77,7 @@ function fly({ line, profile = 'fast', mode = 'practice', seed = 1, look = null,
     rig.update(1 / FPS, view, frameInput);
     if (session.state === 'countdown') continue;
     r.frames++;
-    // Practice bounces off rock: nobody can foresee that, so jumps within half a second of one are listed separately.
+    // These practice flights bounce off rock: nobody can foresee that, so jumps within half a second of one are listed separately.
     if (heading.lengthSq() && heading.angleTo(view.vel) > 0.12) bounced = session.t;
     heading.copy(view.vel);
     const arm = camera.position.distanceTo(view.pos), rate = (arm - last) * FPS;

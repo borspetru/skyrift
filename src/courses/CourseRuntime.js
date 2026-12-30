@@ -6,13 +6,13 @@ import { createNoise, createRng, hashString } from './noise.js';
 import { prepareRings, RingField } from './rings.js';
 import { standInEffect, standInModel } from './standins.js';
 import { boulderGeometry, islandGeometry } from './terrain.js';
+import { breathe, slicer } from '../assets/slices.js';
 
 /** Metres from the camera at which unique terrain meshes drop to half and quarter resolution. */
 const MESH_LOD = [130, 380];
 /** Loaded models switch level earlier than their own distances suggest: nobody studies a leaf at 40 m/s. */
 const LOD_BIAS = { tree: 0.36, plant: 0.42, rock: 0.7, cliff: 0.7 };
 
-const pause = () => new Promise((r) => setTimeout(r, 0));
 const vec = (v, out = new Vector3()) => (v?.isVector3 ? out.copy(v) : out.set(...v));
 
 /** Loads a course by id. Works without `assets`, `materials` or `fx` (stand-ins are used), which is how tests run in Node. */
@@ -22,8 +22,12 @@ export async function loadCourse(id, opts = {}) {
   return createCourse(def, opts);
 }
 
-/** Builds a course from a CourseDef object. */
-export async function createCourse(def, { assets = null, materials = null, fx = null, quality = null, onProgress = () => {} } = {}) {
+/**
+ * Builds a course from a CourseDef object. Its `build(ctx)` may be a generator function: every bare `yield` is a place where the page
+ * may draw the loading screen (Node goes straight through). Once `cancelled()` is true everything made so far is freed and the
+ * result is null.
+ */
+export async function createCourse(def, { assets = null, materials = null, fx = null, quality = null, onProgress = () => {}, cancelled = () => false } = {}) {
   const wanted = def.assets ?? [];
   let loaded = [];
   if (assets && wanted.length) {
@@ -35,16 +39,29 @@ export async function createCourse(def, { assets = null, materials = null, fx = 
     await assets.load(loaded, (p) => onProgress(p * 0.72));
   }
   onProgress(0.72);
-  await pause();
+  await breathe();
+  if (cancelled()) { assets?.unload?.(loaded); return null; }
   const course = new Course(def, { assets, materials, fx, quality, loaded });
-  const t0 = performance.now();
-  await def.build(course.ctx);
-  const t1 = performance.now();
-  onProgress(0.88);
-  await pause();
-  const t2 = performance.now();
-  course.finalise();
-  course.timing = { build: Math.round(t1 - t0), finalise: Math.round(performance.now() - t2) }; // main-thread ms, for reports
+  const slice = slicer(), t0 = performance.now(); let t1 = t0;
+  /** Runs a generator to its end in short pieces. False = cancelled on the way. */
+  const run = async (steps, report) => {
+    while (!steps.next().done) {
+      const rest = slice();
+      if (!rest) continue;
+      report();
+      await rest;
+      if (cancelled()) return false;
+    }
+    return true;
+  };
+  try {
+    const work = def.build(course.ctx);
+    if (typeof work?.next !== 'function') await work;
+    else if (!(await run(work, () => onProgress(0.72 + 0.23 * (1 - Math.exp((t0 - performance.now()) / 1500)))))) { course.dispose(); return null; }
+    t1 = performance.now();
+    if (!(await run(course.finalise(), () => onProgress(0.97)))) { course.dispose(); return null; }
+  } catch (err) { course.dispose(); throw err; }
+  course.timing = { build: Math.round(t1 - t0), finalise: Math.round(performance.now() - t1) }; // ms including the pauses, for reports
   onProgress(1);
   return course;
 }
@@ -97,9 +114,11 @@ class Course {
     return best;
   }
 
-  finalise() {
-    this.instancer.build();
+  /** Generator like `build`: see createCourse. */
+  *finalise() {
+    yield* this.instancer.build();
     this.collision.build();
+    yield;
     this.outro = this.def.outro ?? this.#findOrbit();
     this.group.updateMatrixWorld(true);
   }

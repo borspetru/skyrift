@@ -20,6 +20,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color('#8fbce0');
 scene.fog = new THREE.Fog('#a9cbe6', 200, 1800);
 const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 4000);
+camera.layers.enable(1); // LAYER.FX: the wingtip trails
 scene.add(new THREE.HemisphereLight('#cfe6ff', '#6d6a55', 1.6));
 const sun = new THREE.DirectionalLight('#fff1d8', 3.2);
 sun.castShadow = true;
@@ -67,7 +68,9 @@ for (const name of ['input:pause', 'input:restart', 'input:respawn', 'input:came
   bus.on(name, (data) => events.push({ name, data }));
 }
 const prev = createFlightState(), curr = createFlightState(), view = createFlightState();
-let acc = 0, paused = false, override = null, orbit = null;
+let acc = 0, paused = false, override = null, orbit = null, trick = null;
+/** Plays a trick as the game would: `sim.trick('backflip')`. Flight time drives it. */
+function startTrick(id, dir = 1) { trick = { id, time: 0, duration: { backflip: 1.15, twist: 0.8 }[id], dir }; }
 
 function reset(o = {}) {
   flight.reset({ pos: [0, 900, 0], yaw: 0, ...o });
@@ -102,6 +105,8 @@ function tick(dt) {
       acc -= FIXED_DT;
     }
     interpolateFlightState(prev, curr, Math.max(0, acc / FIXED_DT), view);
+    if (trick && (trick.time += dt) >= trick.duration) trick = null;
+    pilot.setTrick(trick); rig.setTrick?.(trick);
     pilot.update(dt, view);
     rig.update(dt, view, state);
   }
@@ -126,6 +131,7 @@ function draw() {
 window.sim = {
   THREE, scene, camera, renderer, input, flight, rig, pilot, ghost, view, events, settings, bus, reset, resume, tick, draw,
   set override(v) { override = v; }, set orbit(v) { orbit = v; }, set paused(v) { paused = v; },
+  trick: startTrick, cancelTrick() { trick = null; },
   /** A crash as Session plays it: the body stops, spins and drops for 0.8 s; `respawn` puts it back into flight. */
   crash(seconds, fps = 60) {
     pilot.setCrashed(true);

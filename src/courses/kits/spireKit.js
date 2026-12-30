@@ -48,10 +48,11 @@ export class Works {
     return this.glow.add(at, col, range, power);
   }
 
-  finish() {
+  *finish() {
     this.done();
     for (const c of Object.values(this.sets)) {
-      for (const [name, q] of Object.entries(c)) addQuads(this.ctx, q, this.mats[name], { cast: false, name: `spire:${name}` });
+      for (const [name, q] of Object.entries(c)) { yield; addQuads(this.ctx, q, this.mats[name], { cast: false, name: `spire:${name}` }); }
+      yield;
       addShadowProxy(this.ctx, Object.entries(c).filter(([n]) => n !== 'lamp').map(([, q]) => q), this.mats.stone);
     }
   }

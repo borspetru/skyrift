@@ -10,6 +10,12 @@ const FULL_SPEED = 80;
 const ARROW_RX = 0.4, ARROW_RY = 0.34; // where the off-screen arrow sits, as a share of the screen
 const ARROW_RY_LESSON = 0.24; // stays clear of the lesson card at the top
 const RING_SIZE = 8;
+/** What a trick is called, and what to do first when it is asked for at the wrong moment. */
+const TRICKS = { backflip: ['Backflip', 'Climb steeply first'], twist: ['Twist', 'Turn hard first'] };
+/** Where the trick prompt may stand, as shares of the screen: under the pilot, or beside it when the next ring is there. */
+const PROMPT_SPOTS = [[0.5, 0.84], [0.72, 0.68], [0.28, 0.68]];
+const PROMPT_HALF = [0.11, 0.05];
+const SLOW_NEED = 0.25; // of the meter, to begin
 const WARNINGS = { stall: ['Stall', 'Dive to get your speed back'], bounds: ['Turn back', 'You are leaving the course'] };
 
 /** Text that only touches the page when its value changes. */
@@ -66,6 +72,9 @@ export class Hud {
     this.fpsFrames = 0;
     this.fpsTime = 0;
     this.popIndex = 0;
+    this.lastTrick = null;
+    this.lastDenied = 0;
+    this.target = { x: 0, y: 0, r: 0 }; // what the prompt keeps clear of: the next ring or the arrow to it, in pixels
     this.#build();
     this.resize = this.resize.bind(this);
     addEventListener('resize', this.resize);
@@ -73,6 +82,11 @@ export class Hud {
     bus.on('run:nearmiss', (e) => this.nearMiss(e));
     bus.on('run:ring', (e) => this.ringPassed(e));
     bus.on('run:start', () => this.reset());
+    bus.on('run:crash', (e) => this.crashed(e));
+    bus.on('run:respawn', () => this.clearCrash());
+    bus.on('trick:land', (e) => this.trickLanded(e));
+    bus.on('trick:denied', (e) => this.trickDenied(e));
+    bus.on('focus:empty', () => this.slowEmpty());
   }
 
   #build() {
@@ -92,14 +106,19 @@ export class Hud {
         $.speedBox = h('div.hud-bl.plate', null,
           h('div.hud-row', null, $.speed = h('span.hud-big'), h('span.unit', null, 'km/h')),
           h('div.gauge', null, $.speedBar = h('div.fill'), h('div.gauge-ticks'))),
+        $.slowBox = h('div.hud-slow.plate', null, glyph('focus'), h('div.hud-slow-body', null, h('span', null, 'Slow time'), h('div.track', null, $.slowBar = h('div.fill')))),
         h('div.hud-br.plate', null, h('div.hud-label', null, 'Altitude'), h('div.hud-row', null, $.alt = h('span.hud-mid'), h('span.unit', null, 'm'))),
         $.fps = h('div.hud-fps', null, $.fpsText = h('span'), ' fps')),
       $.stall = h('div.hud-stall', null, $.warnTitle = h('b'), $.warnText = h('span')),
+      $.hit = h('div.hud-hit'),
+      $.crash = h('div.hud-crash', null, h('b', null, 'Crashed'), $.crashText = h('span')),
+      $.trick = h('div.hud-trick', null, ...Object.entries(TRICKS).map(([id, [name]]) => h('div', { 'data-trick': id }, glyph(id), h('b', null, name)))),
       $.count = h('div.hud-count'),
       $.pops = h('div.hud-pops', null, ...Array.from({ length: 4 }, () => h('div.pop', null, h('b'), h('span')))),
       $.arrow = h('div.hud-arrow', null, svg('<svg viewBox="0 0 60 60"><path d="M57 30L15 53l8-23-8-23z" fill="#ff5a24" stroke="#0a1a26" stroke-width="4" stroke-linejoin="round"/></svg>')),
       $.arrowDist = h('div.hud-dist', null, h('span'), ' m'),
-      $.marker = h('div.hud-dist.hud-marker', null, h('span'), ' m'));
+      $.marker = h('div.hud-dist.hud-marker', null, h('span'), ' m'),
+      $.tags = h('div.hud-tags'), $.board = h('ol.hud-board'));
 
     this.text = {
       min: new NumberText($.min), sec: new NumberText($.sec, PAD), cs: new NumberText($.cs, PAD),
@@ -107,14 +126,18 @@ export class Hud {
       score: new NumberText($.score), combo: new NumberText($.combo), fps: new NumberText($.fpsText),
       arrow: new NumberText($.arrowDist.firstChild), marker: new NumberText($.marker.firstChild),
     };
-    this.bars = { ring: new Bar($.ringBar), combo: new Bar($.comboBar), speed: new Bar($.speedBar) };
+    this.bars = { ring: new Bar($.ringBar), combo: new Bar($.comboBar), speed: new Bar($.speedBar), slow: new Bar($.slowBar) };
     this.flags = {
       shown: new Flag(this.el, 'is-on'), practice: new Flag(this.el, 'is-practice'), split: new Flag($.split, 'is-on'), ahead: new Flag($.split, 'is-ahead'),
       score: new Flag($.scoreBox, 'is-on'), combo: new Flag($.comboBox, 'is-on'), stall: new Flag($.stall, 'is-on'),
       boosting: new Flag($.speedBox, 'is-boosting'), arrow: new Flag($.arrow, 'is-on'),
       arrowDist: new Flag($.arrowDist, 'is-on'), marker: new Flag($.marker, 'is-on'), fps: new Flag($.fps, 'is-on'),
+      slowReady: new Flag($.slowBox, 'is-ready'), slowOn: new Flag($.slowBox, 'is-active'), crash: new Flag($.crash, 'is-on'), trick: new Flag($.trick, 'is-on'),
+      online: new Flag(this.el, 'is-online'),
     };
     this.pops = [...$.pops.children];
+    this.tags = [];
+    this.boardWait = 0;
   }
 
   // The size is only read when the window changes, never during a frame.
@@ -132,6 +155,7 @@ export class Hud {
     this.goTimer = 0;
     this.lastSplit = undefined;
     this.$.count.textContent = '';
+    this.clearCrash();
   }
 
   /** @param s HudState  @param {import('three').PerspectiveCamera} camera  @param {number} dt frame time */
@@ -164,9 +188,48 @@ export class Hud {
       bars.combo.set(s.comboTimer);
     }
 
+    flags.online.set(!!s.online);
+    const slow = s.focus ?? 0;
+    bars.slow.set(slow);
+    flags.slowReady.set(!!s.focusOn || slow >= SLOW_NEED);
+    flags.slowOn.set(!!s.focusOn);
+
     this.#countdown(s, dt);
     this.#pointAtRing(s, camera, dt);
+    this.#promptTrick(s.trick ? null : s.trickReady ?? null);
     this.#fps(dt);
+  }
+
+  /**
+   * Online: a name over every friend in sight, and the order on the left.
+   * @param list net/Remotes.js `list`  @param me { id, name, ring, gap, score }  @param {(list, mode) => object[]} rank
+   */
+  updateRivals(list, me, mode, rank, camera, dt) {
+    const p = camera.projectionMatrix.elements;
+    this.q.copy(camera.quaternion).invert();
+    while (this.tags.length < list.length) {
+      const el = h('div.hud-tag', null, h('b'), h('span'));
+      this.$.tags.append(el);
+      this.tags.push({ el, on: new Flag(el, 'is-on'), name: null, far: new NumberText(el.lastChild) });
+    }
+    this.tags.forEach((tag, i) => {
+      const f = list[i], v = f?.shown ? this.v.copy(f.view.pos).sub(camera.position) : null, dist = v?.length() ?? 0;
+      v?.applyQuaternion(this.q);
+      const x = v ? (v.x * p[0]) / -v.z : 2, y = v ? ((v.y + 1.1) * p[5]) / -v.z : 2;
+      const on = !!v && v.z < -1 && Math.abs(x) < 0.95 && Math.abs(y) < 0.95 && dist > 3 && !f.finished;
+      tag.on.set(on);
+      if (!on) return;
+      if (tag.name !== f.name) { tag.name = f.name; tag.el.firstChild.textContent = f.name; }
+      tag.far.set(dist > 100 ? Math.round(dist / 10) * 10 : Math.round(dist));
+      tag.el.style.transform = `translate3d(${(this.w * (0.5 + x / 2)).toFixed(1)}px,${(this.h * (0.5 - y / 2)).toFixed(1)}px,0) translate(-50%,-120%)`;
+    });
+    if ((this.boardWait -= dt) > 0) return;
+    this.boardWait = 0.25;
+    const rows = rank([me, ...list.filter((f) => f.phase === 'flying' || f.result).map((f) => ({ id: f.id, name: f.name, result: f.result, ring: f.track.ring, gap: f.track.gap, score: f.track.score }))], mode);
+    const key = rows.map((r) => `${r.id}${r.name}${r.result ? 1 : 0}`).join();
+    if (key === this.boardKey) return;
+    this.boardKey = key;
+    this.$.board.replaceChildren(...rows.map((r, i) => h(`li${r.id === me.id ? '.is-me' : ''}${r.result ? '.is-done' : ''}`, null, mode === 'practice' ? null : h('i', null, String(i + 1)), h('b', null, r.name))));
   }
 
   #warn(kind) {
@@ -176,6 +239,33 @@ export class Hud {
     this.flags.stall.set(!!text);
     if (text) [this.$.warnTitle.textContent, this.$.warnText.textContent] = text;
   }
+
+  /** `[button] Backflip` for as long as the trick can be done. It picks its place once, so it never moves while it is read. */
+  #promptTrick(id) {
+    if (id === this.lastTrick) return;
+    this.lastTrick = id;
+    this.flags.trick.set(!!id);
+    if (!id) return;
+    const el = this.$.trick, { x, y, r } = this.target;
+    for (const o of el.children) o.classList.toggle('is-on', o.dataset.trick === id);
+    const free = ([a, b]) => {
+      const dx = Math.max(0, Math.abs(a * this.w - x) - PROMPT_HALF[0] * this.w), dy = Math.max(0, Math.abs(b * this.h - y) - PROMPT_HALF[1] * this.h);
+      return Math.hypot(dx, dy) > r;
+    };
+    const [a, b] = PROMPT_SPOTS.find(free) ?? PROMPT_SPOTS[0];
+    el.style.left = `${a * 100}%`; el.style.top = `${b * 100}%`;
+  }
+
+  crashed({ normal } = {}) {
+    // Leaving the course has no surface: its normal is exactly up.
+    this.$.crashText.textContent = this.lastWarning === 'bounds' && normal?.y === 1 ? 'You left the course' : 'Back to your last checkpoint';
+    this.flags.crash.set(true);
+    const flat = reducedMotion();
+    this.$.crash.animate([{ opacity: 0, transform: flat ? 'none' : 'scale(1.35)' }, { opacity: 1, transform: 'none' }], { duration: flat ? 80 : 130, easing: 'ease-out' });
+    if (!flat) this.$.hit.animate([{ opacity: 0.9 }, { opacity: 0 }], { duration: 650, easing: 'ease-out' });
+  }
+
+  clearCrash() { this.flags.crash.set(false); }
 
   setBoosting(on) { this.flags.boosting.set(on); }
 
@@ -227,8 +317,33 @@ export class Hud {
     if (this.visible && type === 'boost') this.pop('Boost ring', '');
   }
 
-  pop(title, detail) {
+  trickLanded({ id, points } = {}) {
+    if (this.visible && TRICKS[id]) this.pop(points > 0 ? `${TRICKS[id][0]} +${Math.round(points)}` : TRICKS[id][0], '', 'is-trick');
+  }
+
+  trickDenied({ id } = {}) {
+    if (!TRICKS[id] || !this.#complain()) return;
+    const stalled = this.lastWarning === 'stall';
+    this.pop(stalled ? 'Too slow' : TRICKS[id][1], stalled ? 'Dive first' : TRICKS[id][0], 'is-denied');
+  }
+
+  slowEmpty() {
+    if (!this.#complain()) return;
+    this.pop('Slow time is empty', 'Tricks fill it', 'is-denied');
+    if (!reducedMotion()) this.$.slowBox.animate([0, -6, 5, -3, 0].map((x) => ({ translate: `${x}px 0` })), { duration: 260 });
+  }
+
+  /** Somebody hammering a button is told once, not five times. */
+  #complain() {
+    const now = performance.now();
+    if (!this.visible || now - this.lastDenied < 900) return false;
+    this.lastDenied = now;
+    return true;
+  }
+
+  pop(title, detail, kind = '') {
     const el = this.pops[this.popIndex++ % this.pops.length];
+    el.className = `pop ${kind}`;
     el.firstChild.textContent = title;
     el.lastChild.textContent = detail;
     const flat = reducedMotion();
@@ -277,11 +392,15 @@ export class Hud {
       const cx = Math.cos(this.arrowAngle), cy = Math.sin(this.arrowAngle);
       const x = this.w * (0.5 + cx * ARROW_RX), y = this.h * (0.5 + cy * (this.lessonShown && cy < 0 ? ARROW_RY_LESSON : ARROW_RY));
       const back = this.h * (0.06 + 0.02 * Math.abs(cx));
+      this.target.x = x; this.target.y = y; this.target.r = this.h * 0.07;
       this.$.arrow.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) rotate(${this.arrowAngle.toFixed(3)}rad)`;
       this.$.arrowDist.style.transform = `translate3d(${(x - cx * back).toFixed(1)}px,${(y - cy * back).toFixed(1)}px,0) translate(-50%,-50%)`;
       this.text.arrow.set(shown);
-    } else if (flags.marker.on) {
-      const lift = (RING_SIZE * p[5] * this.h) / (2 * dist) + this.h * 0.022;
+    } else {
+      const size = (RING_SIZE * p[5] * this.h) / (2 * dist);
+      this.target.x = this.w * (0.5 + nx / 2); this.target.y = this.h * (0.5 - ny / 2); this.target.r = size;
+      if (!flags.marker.on) { this.wasOff = false; return; }
+      const lift = size + this.h * 0.022;
       const x = this.w * (0.5 + nx / 2), y = Math.max(this.h * (this.lessonShown ? 0.24 : 0.14), this.h * (0.5 - ny / 2) - lift);
       this.$.marker.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%)`;
       this.text.marker.set(shown);

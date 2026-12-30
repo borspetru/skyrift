@@ -4,6 +4,7 @@ import { archGeometry, heightfieldGeometry, rockTubeGeometry, tunnelGeometry } f
 import { canyonGeometry, profile } from '../canyon.js';
 import { caveGeometry, caveShape } from '../cave.js';
 import { addFallingIcicle } from '../icicle.js';
+import { addTree } from '../kits/trees.js';
 import { clamp, mix, smoothstep } from '../noise.js';
 
 /**
@@ -83,11 +84,11 @@ export default {
   rings, path,
   shortcuts: [{ name: 'The Crevasse', path: [[81, 463, -985], ...CREVASSE.map((n) => [n.at[0], n.at[1] - 0.5, n.at[2]]), [-72, 355, -1610]] }],
   dares: DARES,
-  medals: { time: { gold: 67, silver: 85, bronze: 180 }, score: { gold: 31500, silver: 23000, bronze: 5000 } },
+  medals: { time: { gold: 67, silver: 85, bronze: 180 }, score: { gold: 35000, silver: 23000, bronze: 5000 } },
   build,
 };
 
-function build(ctx) {
+function* build(ctx) { // `yield` = the loading screen may move here
   const { noise, rng, fx } = ctx;
   const ice = ctx.material('ice-blue', { triplanar: true, noise: 0.35, sss: { color: '#8fd8ff', strength: 0.8, thickness: 0.5 } });
   const clear = ctx.material('ice-cracked', { triplanar: true, noise: 0.3, ice: { deep: '#1470a0' }, sss: { color: '#b4ecff', strength: 1.2, thickness: 0.3 } });
@@ -97,15 +98,21 @@ function build(ctx) {
   const zones = []; // unique meshes that only one part of the course can see: [object, zMax, zMin]
   const add = (mesh, z1, z0, o = {}) => { ctx.addMesh(mesh, o); zones.push([mesh, z1, z0]); return mesh; };
 
+  yield;
   // ---- Outside, before: a gully running up to the mountain ----
   const gx = profile([[90, 0], [-60, 2], [-225, 16], [-380, 0], [MOUTH, -10]]), gh = profile([[90, 66], [-100, 58], [-260, 40], [MOUTH, 46]]);
   const gfloor = (z) => mix(566, 520, clamp((90 - z) / 560, 0, 1));
+  yield;
   const gully = canyonGeometry({ noise, from: 90, to: MOUTH - 30, before: 700, after: 1, center: gx, half: gh, floor: gfloor, rim: (z) => gfloor(z) + 74 + 60 * smoothstep(-150, MOUTH, z), layers: 5, batter: 46, channel: 1, depth: 0, key: 5, bands: ['#ffffff', '#e6eef6'] });
+  yield;
   ctx.addCollider(gully.solid);
   for (const g of gully.chunks) { const m = new Mesh(g, cliff); m.userData.castShadow = g.userData.near; add(m, 2000, -760, { collide: false }); }
+  yield;
   // ---- Outside, after: a frozen lake between cliffs ----
   const bfloor = (z) => LAKE - 1.6 + 26 * smoothstep(-2960, -3250, z);
+  yield;
   const basin = canyonGeometry({ noise, from: EXIT + 26, to: -3130, before: 1, after: 1500, center: () => 0, half: profile([[EXIT, 150], [-2650, 176], [-2900, 120], [-3100, 150]]), floor: bfloor, rim: (z) => LAKE + 142 - 80 * smoothstep(-2880, -3130, z), layers: 6, batter: 40, channel: 1, depth: 0, key: 8, step: 8, bands: ['#ffffff', '#e6eef6'] });
+  yield;
   ctx.addCollider(basin.solid);
   for (const g of basin.chunks) { const m = new Mesh(g, cliff); m.userData.castShadow = g.userData.near; add(m, -2150, -9000, { collide: false }); }
   // The faces of the mountain with the two mouths, and its bulk above the cave
@@ -114,15 +121,20 @@ function build(ctx) {
       const up = Math.max(0, Math.sin(a));
       return size * (0.95 + 0.2 * noise.fbm(Math.cos(a) * 1.3 + key, Math.sin(a) * 1.3, 4, 3) - 0.38 * Math.pow(up, 1.5) + 0.42 * up * noise.fbm(Math.cos(a) * 4 + key, Math.sin(a) * 4, 9, 2));
     } });
+  yield;
   add(new Mesh(face(MOUTH - 8, -10, 546, 17.5, 128, 3, 30), cliff), 2000, -760);
+  yield;
   add(new Mesh(face(EXIT, 0, 229, 21.5, 210, 4, 34), cliff), -2150, -9000);
   // Frozen falls beside the mouths
+  yield;
   for (const [x, y0, y1, z, r, key, z1, z0] of [[-46, 512, 640, MOUTH + 24, 9, 51, 2000, -760], [-60, 512, 632, MOUTH + 26, 6, 52, 2000, -760], [30, 512, 636, MOUTH + 24, 8, 53, 2000, -760], [-44, 124, 330, EXIT - 38, 12, 54, -2150, -9000], [-64, 124, 300, EXIT - 40, 9, 55, -2150, -9000], [48, 124, 340, EXIT - 38, 11, 56, -2150, -9000]])
     add(new Mesh(rockTubeGeometry({ noise, key, relief: r * 0.5, detail: 0.8, moss: 0, rockTint: ['#ffffff', '#9fd8f2'], path: [[x, y0, z], [x + 1, (y0 + y1) / 2, z - 2], [x + 2, y1, z - 8]], radius: (u) => r * (1.35 - 0.6 * u) }), clear), z1, z0);
   // Buttresses that break up the face at the way out
+  yield;
   for (const [x, z, h, r, key] of [[-128, EXIT + 4, 250, 48, 61], [-196, EXIT - 14, 205, 56, 62], [122, EXIT + 6, 290, 46, 63], [190, EXIT - 10, 225, 60, 64], [66, EXIT + 34, 330, 40, 65], [-74, EXIT + 36, 345, 38, 66]])
     add(new Mesh(rockTubeGeometry({ noise, key, relief: r * 0.3, detail: 0.5, moss: 0, rockTint: white, path: [[x, x * x > 9000 ? 110 : 285, z], [x * 1.04, 110 + h * 0.6, z + 8], [x * 0.98, 110 + h, z + 22]], radius: (u) => r * (1.2 - 1.08 * Math.pow(u, 1.3)) }), cliff), -2150, -9000);
   const B0 = MOUTH - 24, B1 = EXIT + 34; // the roof starts and ends inside the two faces, always well above the cave
+  yield;
   const bulk = heightfieldGeometry({ width: 2300, depth: B0 - B1, cell: 42, height: (x, z) => {
     const w = z + (B0 + B1) / 2, front = B0 - w, end = w - B1, side = smoothstep(1150, 500, Math.abs(x)), rough = 0.25 + noise.ridged(x / 420, 3, w / 420, 4);
     return Math.min(640 + 420 * smoothstep(0, 420, front) * rough * side, 264 + 640 * smoothstep(0, 330, end) * (0.7 + 0.5 * rough));
@@ -130,12 +142,14 @@ function build(ctx) {
   const mountain = new Mesh(bulk, peak);
   mountain.position.set(0, 0, (B0 + B1) / 2);
   add(mountain, 2000, -9000, { collide: false });
+  yield;
   for (const [x, z, h, r] of [[-620, -500, 420, 300], [560, -700, 500, 340], [-700, -2500, 380, 320], [640, -2700, 420, 330], [-420, -3700, 330, 380], [380, -4000, 380, 420], [-1300, -3300, 520, 520], [1250, -3500, 560, 540], [0, -5200, 420, 700], [-900, 300, 380, 420], [900, 200, 420, 420]]) {
     const m = new Mesh(rockTubeGeometry({ noise, key: x + z, detail: 0.12, relief: r * 0.16, moss: 0, rockTint: white, path: [[0, -200, 0], [r * 0.06, h * 0.5, 0], [0, h, 0]], radius: (u) => r * (1.3 - 1.22 * Math.pow(u, 0.85)) }), peak);
     m.position.set(x, z > -1000 ? 420 : 120, z); m.userData.castShadow = false;
     add(m, z > -1000 ? 2000 : -2150, z > -1000 ? -760 : -9000, { collide: false });
   }
 
+  yield;
   // ---- The cave ----
   // Light baked into the walls: dark passages, pools of daylight where the roof is thin, evening at the far end
   const GLOW = [[96, 522, -958, 62, 2.6], [60, 515, -895, 40, 1.2], [-72, 436, -1610, 92, 3], [-128, 420, -1690, 60, 1.8], [-122, 300, -1772, 40, 0.8], [22, 288, -2150, 44, 1.6]];
@@ -151,6 +165,7 @@ function build(ctx) {
   };
   const wide = caveShape(KNOTS), narrow = caveShape(CREVASSE);
   const cave = caveGeometry({ noise, knots: KNOTS, light, key: 2, cut: (q) => q.z < -1000 && q.z > -1560 && narrow.inside(q, 1.02) });
+  yield;
   const crack = caveGeometry({ noise, knots: CREVASSE, segs: 28, step: 4, rough: 0.16, light, key: 6, cut: (q) => wide.inside(q, 0.98) });
   for (const c of [cave, crack]) { ctx.addCollider(c.solid); for (const g of c.chunks) add(new Mesh(g, ice), MOUTH + 260, EXIT - 260, { collide: false }); }
   // Floors: level ice that mirrors the hall. Only the one you are in is drawn, because each costs a reflection.
@@ -166,24 +181,33 @@ function build(ctx) {
   sheet(18, 236.7, -2130, 100, 184, true, -2010, -2290);
   sheet(0, LAKE, -2722, 330, 690, true, -2330, -9000);
 
+  yield;
   // ---- Columns of ice ----
   const column = (x, z, floor, top, r, key, lean = 0) => add(new Mesh(rockTubeGeometry({ noise, key, relief: r * 0.28, moss: 0, rockTint: ['#ffffff', '#a9dcf4'], path: [[x, floor - 3, z], [x + lean, (floor + top) / 2, z], [x, top, z]],
     radius: (u) => r * (0.72 + 1.1 * Math.pow(Math.abs(u * 2 - 1), 3)) }), clear), -700, -2330);
+  yield;
   column(67.4, -925, 434, 545, 4.5, 31, 0); column(51, -925, 434, 535, 4.5, 32, 0);
+  yield;
   add(new Mesh(rockTubeGeometry({ noise, key: 30, relief: 0.7, moss: 0, rockTint: ['#ffffff', '#a9dcf4'], radius: (u) => 1.7 + 1.5 * Math.pow(Math.abs(u * 2 - 1), 2.5), path: [[49, 475.5, -925], [59.5, 474.2, -925], [67.4, 475.8, -925]] }), clear), -700, -2330);
+  yield;
   column(113, -985, 436, 540, 6, 33); column(122, -900, 436, 540, 5, 34, 2); column(128, -1022, 436, 535, 4, 35);
+  yield;
   column(-123, -1690, 290, 455, 11, 36, 0); column(-20, -1640, 290, 450, 8, 37, -5); column(-154, -1640, 290, 445, 7, 38, 3); column(-30, -1720, 290, 440, 6, 39);
+  yield;
   column(44, -2150, 238, 305, 4, 40); column(-6, -2185, 238, 305, 4.5, 41);
 
+  yield;
   // ---- Loose icicles ----
   const loose = ctx.material('ice-cracked', { triplanar: true, noise: 0.2, color: '#ffffff', sss: { color: '#e6faff', strength: 1.6, thickness: 0.2 } });
   let n = 60;
   const drop = (x, z, floor, top, length, radius, tz, tx = x, delay = 0) => addFallingIcicle(ctx, { root: [x, top, z], floor, length, radius, material: loose, key: n++, delay, trigger: { type: 'box', pos: [tx, floor + 40, tz], half: [90, 90, 14] } });
+  yield;
   drop(105, -1026, 434.7, 506, 27, 3.4, -865); drop(66, -1010, 434.7, 508, 24, 3, -865, 78, 0.3);
   drop(-58, -1690, 290.7, 425, 34, 3.6, -1525); drop(-126, -1745, 290.7, 400, 28, 3, -1545, -90, 0.3); drop(-90, -1742, 290.7, 402, 24, 2.8, -1545, -90, 0.6);
   drop(-100, -1875, 292, 327, 11, 1.5, -1735); drop(-59, -1946, 281, 318, 11, 1.5, -1800, -110); drop(-53, -1995, 272, 304, 10, 1.4, -1850, -110);
   drop(4, -2120, 236.7, 295, 16, 2.1, -1980, -40); drop(32, -2196, 236.7, 288, 15, 2, -2060, 0);
 
+  yield;
   // ---- What hangs, stands and lies about ----
   const p = new Vector3(), nrm = new Vector3(), r = rng.fork('ice');
   const hang = (c, count, s0, s1, lo, hi, room) => {
@@ -205,32 +229,43 @@ function build(ctx) {
     }
   };
   const S = (z) => { let best = 0, d = 1e9; for (let s = 0; s < cave.axis.length; s += 10) { const q = Math.abs(cave.axis.pointAt(s, p).z - z); if (q < d) { d = q; best = s; } } return best; };
+  yield;
   hang(cave, 26, 30, S(-800), 0.9, 1.6, 5); hang(cave, 46, S(-850), S(-1060), 2, 4.5, 8); hang(cave, 26, S(-1090), S(-1450), 0.9, 1.6, 5);
+  yield;
   hang(cave, 70, S(-1520), S(-1770), 3, 7, 9); hang(cave, 26, S(-1810), S(-2060), 0.9, 1.7, 5); hang(cave, 34, S(-2090), S(-2260), 1.5, 3.4, 7); hang(crack, 10, 20, crack.axis.length - 20, 0.5, 0.9, 4);
+  yield;
   grow(cave, 26, S(-850), S(-1050), 1, 2.4, 7); grow(cave, 40, S(-1530), S(-1770), 1.4, 3.8, 8); grow(cave, 18, S(-2090), S(-2260), 0.8, 1.8, 6);
 
+  yield;
   // ---- Light: seeping in from above, and the evening at the far end ----
   const shaft = (x, y, z, length, radius, color, intensity, dir = [0.1, -1, 0.12]) => fx.createLightCone({ pos: [x, y, z], dir, length, radius, angle: 0.14, color, intensity });
   shaft(96, 530, -960, 100, 7, '#c4ecff', 1.5); shaft(60, 526, -900, 95, 4, '#c4ecff', 1.1);
   shaft(-70, 440, -1600, 155, 11, '#d0f0ff', 2); shaft(-130, 432, -1680, 145, 7, '#c4ecff', 1.4); shaft(-40, 436, -1700, 150, 6, '#c4ecff', 1.2);
   shaft(2, 236, EXIT - 30, 210, 15, '#ffbe80', 1.1, [0.03, 0.12, 1]);
 
+  yield;
   // ---- Mist in the long bend ----
   for (const z of [-1150, -1215, -1280, -1345, -1405]) { cave.axis.pointAt(S(z), p); fx.createMist({ center: [p.x, p.y - 4, p.z], size: [36, 26, 80], density: 0.16, count: 10 }); }
 
+  yield;
   // ---- Snowy firs and boulders outside ----
   const plant = (g, key, list, count, lim) => list.forEach(([x, z, rad], i) => {
     const area = { pos: [x, 0, z], radius: rad }, h = (a, b) => (lim(a, b) ? g.heightAt(a, b) : null);
-    ctx.scatter({ key: `${key}fir${i}`, count, area, heightAt: h, spacing: 7, clear: 34, maxSlope: 0.7, place: (q) => ctx.addModel(q.rng() < 0.6 ? 'fir-snow-a' : 'fir-snow-b', { pos: [q.x, q.y - 0.3, q.z], rot: q.rng() * 6.28, scale: q.rng.range(1.4, 2.8), maxDistance: 900 }) });
+    ctx.scatter({ key: `${key}fir${i}`, count, area, heightAt: h, spacing: 7, clear: 34, maxSlope: 0.7, place: (q) => addTree(ctx, q.rng() < 0.6 ? 'fir-snow-a' : 'fir-snow-b', { pos: [q.x, q.y - 0.3, q.z], rot: q.rng() * 6.28, scale: q.rng.range(1.4, 2.8), maxDistance: 900 }) });
     ctx.scatter({ key: `${key}rock${i}`, count: Math.round(count / 5), area, heightAt: h, spacing: 9, clear: 15, maxSlope: 0.8, place: (q) => ctx.addModel(q.rng.pick(['boulder-blocky', 'boulder-round']), { pos: [q.x, q.y - 0.4, q.z], rot: q.rng() * 6.28, scale: q.rng.range(1.5, 4), maxDistance: 500, material: { snow: 0.7 } }) });
   });
+  yield;
   plant(gully, 'a', [[-120, 40, 60], [120, 10, 60], [-120, -110, 60], [130, -140, 60], [-110, -260, 50], [120, -290, 50], [66, -90, 24], [-46, -120, 24], [64, -215, 20], [-34, -245, 18], [46, -345, 16], [-42, -360, 16]], 44, (x, z) => z > MOUTH + 60);
+  yield;
   plant(basin, 'b', [[-215, -2600, 70], [235, -2680, 70], [-190, -2860, 70], [200, -2900, 70], [90, -3080, 60], [-90, -3080, 60]], 46, (x, z) => z < EXIT - 90 && (Math.abs(x) > 172 || z < -2985));
 
+  yield;
   // ---- The finish: an arch of ice over the frozen lake ----
+  yield;
   const gate = new Mesh(archGeometry({ noise, span: 62, height: 56, thickness: 8, key: 91, lean: 3, sink: 6, moss: 0, rockTint: ['#ffffff', '#a9dcf4'] }), clear);
   gate.position.set(0, LAKE, -2815);
   add(gate, -2150, -9000);
+  yield;
   for (const [x, z, s] of [[-70, -2800, 4.4], [72, -2822, 5], [-96, -2700, 3], [100, -2640, 3.4], [-60, -2590, 2.4], [88, -2900, 4], [-84, -2920, 4.6]]) ctx.addModel('ice-spire', { pos: [x, LAKE - 0.5, z], rot: x, scale: s, maxDistance: 1200 });
 
   ctx.onUpdate((dt, t, camera) => { const z = camera.position.z; for (const [o, hi, lo] of zones) o.visible = z < hi && z > lo; });

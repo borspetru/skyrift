@@ -173,6 +173,27 @@ export class PilotRig {
     if (drive) frame(primary, secondary, drive.want).multiply(drive.offset);
   }
 
+  /** Turns a limb from where it is aimed now towards a new aim, by a share `k` of the way. */
+  blend(drive, primary, secondary, k) {
+    if (!drive || !(k > 0)) return;
+    frame(primary, secondary, this.#aimed).multiply(drive.offset);
+    if (k >= 1) drive.want.copy(this.#aimed); else drive.want.slerp(this.#aimed, k);
+  }
+  /**
+   * Points a limb exactly along `primary` by the shortest swing from where it is, then rolls it about itself towards
+   * `secondary` by a share `k`. Unlike `blend` this never picks another way round while the aim moves.
+   */
+  steer(drive, primary, secondary, k) {
+    const now = this.#q.copy(drive.offset).invert().premultiply(drive.want);
+    ax.set(1, 0, 0).applyQuaternion(now);
+    const swing = this.#aimed.setFromUnitVectors(ax, az.copy(primary).normalize());
+    now.premultiply(swing);
+    drive.want.copy(now.slerp(frame(primary, secondary, this.#aimed), k)).multiply(drive.offset);
+  }
+  /** Which way a limb is aimed now. */
+  aimOf(drive, out) { return out.set(1, 0, 0).applyQuaternion(this.#q.copy(drive.offset).invert().premultiply(drive.want)); }
+  #aimed = new Quaternion();
+
   /** Solves the skeleton and writes local transforms to the bones. */
   solve() {
     const q = this.#q, v = this.#v;

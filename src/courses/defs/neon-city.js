@@ -69,11 +69,11 @@ export default {
   rings, path,
   shortcuts: [{ name: 'Through the Lantern', path: SHORTCUT }],
   dares: DARES,
-  medals: { time: { gold: 75, silver: 92, bronze: 168 }, score: { gold: 27000, silver: 20500, bronze: 5500 } },
+  medals: { time: { gold: 75, silver: 92, bronze: 168 }, score: { gold: 30000, silver: 20500, bronze: 5500 } },
   build,
 };
 
-function build(ctx) {
+function* build(ctx) { // `yield` = the loading screen may move here
   const { fx } = ctx;
   const city = new City(ctx, { path, lines: [SHORTCUT] });
   const inHarbour = (x, z) => z < HARBOUR + 10 && z > -2960 && Math.abs(x) < 380;
@@ -86,7 +86,8 @@ function build(ctx) {
   const pair = (z, h, facade, o) => [block([42, z], [28, 74, z - 31, z + 31], h, facade, o), block([-42, z], [-74, -28, z - 31, z + 31], h, facade, o)];
   const across = (x, h, facade, o) => [block([x, -882], [x - 31, x + 31, -914, -868], h, facade, o), block([x, -798], [x - 31, x + 31, -812, -766], h, facade, o)];
   const plain = { plain: true }, spire = { plain: true, crown: 'spire' };
-  city.layout({
+  yield;
+  yield* city.layout({
     min: [-780, -3300], max: [1720, 640], strips, skip: (x, z) => taken.has(`${x},${z}`) || inHarbour(x, z),
     fixed: [
       ...pair(-378, 604, 'facade-glass'), ...pair(-462, 548, 'facade-stone-lit'), ...pair(-546, 600, 'facade-dark-lit', spire),
@@ -95,7 +96,7 @@ function build(ctx) {
       block([42, -2058], [30, 74, -2062, -2004], 238, 'facade-glass', spire), block([-42, -2058], [-74, -30, -2062, -2004], 238, 'facade-glass', spire),
     ],
   });
-  for (const place of [startTower, bridges, lantern, viaduct, halo, dareProps, machines, harbour, beams, cityGlow, rimLight]) place(city);
+  for (const place of [startTower, bridges, lantern, viaduct, halo, dareProps, machines, harbour, beams, cityGlow, rimLight]) { yield; place(city); }
 
   // Streets: black wet asphalt that mirrors the signs, and a stream of traffic.
   let asphalt = null;
@@ -106,8 +107,9 @@ function build(ctx) {
     ctx.addCollider(g.clone());
   }
   const covered = (x, z) => (x > 776 && x < 902 && z < -1186 && z > -1336) || (Math.abs(x) < 60 && z > -8 && z < 64);
+  yield;
   city.streets({ min: [-840, -3300], max: [1760, 640], skip: (x, z) => inHarbour(x, z) || covered(x, z) });
-  city.finish();
+  yield* city.finish();
 
   for (const { path: line, slip } of DARES) { // the tight line is also the quick one
     const a = line[2], b = line[3], d = new Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), len = d.length();

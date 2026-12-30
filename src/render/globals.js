@@ -17,6 +17,8 @@ export const LAYER = {
 
 /** Centre and radius of the ring to fly through next (radius 0 = none): kept clear of motion blur. */
 export const nextRing = new THREE.Vector4(0, 0, 0, 0);
+/** Centre and reach of the pilot (reach 0 = none), so that nothing meant to show through walls shows through the body. */
+export const pilotAt = new THREE.Vector4(0, 0, 0, 0);
 
 /** Uniforms shared by reference with every material in the game (see chunks.js). */
 export const G = {

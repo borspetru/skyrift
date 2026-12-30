@@ -1,13 +1,15 @@
 // node --test tests/course-modes.test.mjs     Rings, scoring, ghost, session rules, determinism.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BoxGeometry, Mesh, Quaternion, Vector3 } from 'three';
+import { BoxGeometry, Mesh, PlaneGeometry, Quaternion, Vector3 } from 'three';
 import { EventBus } from '../src/core/events.js';
 import { FIXED_DT } from '../src/core/constants.js';
 import { FlightModel } from '../src/flight/FlightModel.js';
 import { createCourse } from '../src/courses/CourseRuntime.js';
 import { buildRoute, GuidePath } from '../src/courses/route.js';
 import { passesRing, prepareRings, ringCrossing, RING_MARGIN } from '../src/courses/rings.js';
+import { addTree, treeHit } from '../src/courses/kits/trees.js';
+import { headlessAssets } from './autopilot-assets.mjs';
 import { Session } from '../src/modes/Session.js';
 import { GhostPlayer, GhostRecorder } from '../src/modes/Ghost.js';
 import { Scoring, SCORING, medalFor, splitAgainst } from '../src/modes/Scoring.js';
@@ -25,12 +27,12 @@ const testDef = (build = () => {}) => {
     medals: { time: { gold: 10, silver: 12, bronze: 20 }, score: { gold: 5000, silver: 1000, bronze: 100 } } };
 };
 
-async function makeSession(mode = 'time', build, save = null) {
+async function makeSession(mode = 'time', build, save = null, options = {}) {
   const bus = new EventBus(), events = [];
   for (const n of ['run:ring', 'run:nearmiss', 'run:crash', 'run:respawn', 'run:finish', 'run:combo', 'flight:boost', 'flight:stall']) bus.on(n, (d) => events.push([n, d]));
   const course = await createCourse(testDef(build));
   const flight = new FlightModel();
-  return { session: new Session({ bus, course, flight, mode, save }), flight, events, course, count: (n) => events.filter((e) => e[0] === n).length };
+  return { session: new Session({ bus, course, flight, mode, save, ...options }), flight, events, course, count: (n) => events.filter((e) => e[0] === n).length };
 }
 const fly = (s, seconds, input = NEUTRAL, stop = 'finished') => {
   for (let i = 0; i < seconds / FIXED_DT && s.state !== stop; i++) s.step(FIXED_DT, typeof input === 'function' ? input(s) : input);
@@ -134,11 +136,60 @@ test('falling out of the course counts as a crash', async () => {
   assert.equal(s.state, 'crashed');
 });
 
-test('practice: never crashes, never ends up inside a wall, no clock', async () => {
-  const { session: s, count, course } = await makeSession('practice', wall(-60));
+test('hitting something kills in every mode, practice included', async () => {
+  for (const mode of ['time', 'score', 'practice']) {
+    const { session: s, count, course } = await makeSession(mode, wall(-60));
+    fly(s, 20, NEUTRAL, 'crashed');
+    assert.equal(s.state, 'crashed', mode); assert.equal(count('run:crash'), 1, mode);
+    assert.ok(course.collision.distance(s.flight.state.pos, 5, s.t) < 1.3, mode);
+    fly(s, 1); assert.equal(count('run:respawn'), 1, mode); assert.equal(s.ringIndex, 0);
+    assert.equal(s.hud.time === 0, mode === 'practice', 'practice has no clock');
+  }
+});
+
+test('ground, ceiling and walls kill at any speed and angle, however thin they are', async () => {
+  const pose = (yaw, pitch, speed) => ({ pos: [0, 300, 0], yaw, pitch, speed });
+  for (const speed of [18, 45, 95, 160]) for (const tilt of [0.03, 0.12, 0.5, 1.2, Math.PI / 2]) for (const tuck of [0, 1]) {
+    // A single sheet of triangles under a straight flight, at `tilt` to it: from nearly parallel to head-on.
+    const { session: s, flight, course } = await makeSession('practice', (ctx) => { const m = new Mesh(new PlaneGeometry(4000, 4000)); m.rotation.x = -Math.PI / 2 + tilt; m.position.set(0, 298, 0); ctx.addMesh(m); });
+    fly(s, 3.01, NEUTRAL, 'running');
+    flight.reset(pose(0, 0, speed));
+    s.graceUntil = -Infinity;
+    const n = V(0, 0, 1).applyAxisAngle(V(1, 0, 0), -Math.PI / 2 + tilt), side = () => flight.state.pos.clone().sub(V(0, 298, 0)).dot(n);
+    for (let i = 0; i < 120 * 20 && s.state === 'running'; i++) { s.step(FIXED_DT, { ...NEUTRAL, tuck, steerY: -0.4 }); assert.ok(side() > 0, `through at ${speed} m/s, tilt ${tilt}`); }
+    assert.equal(s.state, 'crashed', `${speed} m/s, tilt ${tilt}, tuck ${tuck}`);
+    course.dispose();
+  }
+});
+
+test('trees kill in the crown too, not only at the trunk', async () => {
+  const assets = await headlessAssets();
+  for (const [id, height] of [['tree-gnarled-a', 6.5], ['tree-gnarled-b', 5.5], ['tree-slender', 6.5], ['fir-snow-a', 4.5], ['fir-snow-b', 3], ['tree-dead', 5.2], ['tree-quiver', 5.7]]) {
+    const course = await createCourse(testDef((ctx) => addTree(ctx, id, { pos: [0, 100, -30], rot: 0.7, scale: 1.4 })), { assets });
+    const extra = treeHit(id).attributes.position, { collision } = course;
+    let hits = 0; const from = V(0, 0, 0), to = V(0, 0, 0);
+    for (let i = 0; i < 9; i++) { const y = 100 + height * 1.4 + (i - 4) * 0.3; if (collision.sweep(from.set(-20, y, -30), to.set(20, y, -30), 0.55)) hits++; }
+    assert.ok(hits >= 7, `${id}: ${hits} of 9`); assert.ok(extra.count > 100);
+    assert.equal(new Set(collision.statics.map((x) => x.id)).size, 1, 'one obstacle');
+    course.dispose();
+  }
+});
+
+test('the second after a respawn glances off instead, and never longer', async () => {
+  const { session: s, count } = await makeSession('time', wall(-60));
+  fly(s, 20, NEUTRAL, 'crashed'); fly(s, 1);
+  s.respawn();
+  s.flight.state.pos.set(0, 296, -56);
+  fly(s, 0.4); assert.equal(count('run:crash'), 1); assert.equal(s.state, 'running');
+  s.respawn(); fly(s, 1.02); s.flight.state.pos.set(0, 296, -56);
+  s.flight.state.yaw = 0; fly(s, 0.6, NEUTRAL, 'crashed'); assert.equal(count('run:crash'), 2);
+});
+
+test('the bounce option of the tests scrapes along and never ends up inside a wall', async () => {
+  const { session: s, count, course } = await makeSession('practice', wall(-60), null, { bounce: true });
   let closest = Infinity;
-  fly(s, 20, (x) => { if (x.state === 'running') closest = Math.min(closest, course.collision.distance(x.flight.state.pos, 5, x.t)); return NEUTRAL; });
-  assert.equal(count('run:crash'), 0); assert.ok(closest > 0.7 && closest < 1.2, `closest ${closest}`); assert.equal(s.hud.time, 0);
+  fly(s, 8, (x) => { if (x.state === 'running') closest = Math.min(closest, course.collision.distance(x.flight.state.pos, 5, x.t)); return NEUTRAL; });
+  assert.equal(count('run:crash'), 0); assert.ok(closest > 0.7 && closest < 1.2, `closest ${closest}`);
   s.respawn(); assert.equal(s.flight.state.pos.z, 0);
 });
 

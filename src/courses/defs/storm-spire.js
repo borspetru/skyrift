@@ -80,16 +80,16 @@ export default {
   rings, path,
   shortcuts: [{ name: 'Through the Engine House', path: SHORTCUT }],
   dares: DARES,
-  medals: { time: { gold: 96, silver: 118, bronze: 235 }, score: { gold: 28500, silver: 24000, bronze: 4500 } },
+  medals: { time: { gold: 96, silver: 118, bronze: 235 }, score: { gold: 33000, silver: 24000, bronze: 4500 } },
   build,
 };
 
-function build(ctx) {
+function* build(ctx) { // `yield` = the loading screen may move here
   const works = new Works(ctx), { fx } = ctx;
-  tower(works, [path, SHORTCUT]);
-  for (const place of [pier, eastFace, portals, clockwork, hollow, engineHouse, pinnacles, cranes, gusts, horizon]) place(works);
-  cliffs(works, path);
-  works.finish();
+  yield* tower(works, [path, SHORTCUT]);
+  for (const place of [pier, eastFace, portals, clockwork, hollow, engineHouse, pinnacles, cranes, gusts, horizon]) { yield; place(works); }
+  yield* cliffs(works, path);
+  yield* works.finish();
 
   // The crown, a pinnacle and the sea stacks take turns.
   addLightning(works, [

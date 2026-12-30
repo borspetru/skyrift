@@ -5,6 +5,7 @@ import { launch, openPage } from '../tools/browser.mjs';
 
 const browser = await launch({ width: 960, height: 540 });
 let failed = 0, passed = 0;
+const IDLE = { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0, backflip: false, twist: false, focus: false };
 try {
   const page = await openPage(browser);
   await page.evaluateOnNewDocument(() => {
@@ -23,6 +24,7 @@ try {
   });
   await page.goto('http://localhost:5173/tests/flight.html?manual', { waitUntil: 'load' });
   await page.waitForFunction('window.simReady', { timeout: 20000 });
+  await page.evaluate(() => { for (const name of ['ui:apply', 'input:captured']) sim.bus.on(name, (data) => sim.events.push({ name, data })); });
   /** Runs code in the page; `step(seconds)` advances input only; returns [result, event names since the last call]. */
   const go = (code) => page.evaluate(`(() => {
     const { input, events, settings } = sim; events.length = 0;
@@ -33,7 +35,7 @@ try {
   const test = async (name, fn) => {
     try {
       // Every test starts unplugged, in the game, with nothing held.
-      await go('sim.bus.quiet = true; window.fake = null; settings.invertY = false; settings.sensitivity = 1; settings.rumble = 1; settings.mouseSteer = false; settings.ltMode = "speed"; input.setContext("menu"); step(0.2); input.setContext("game"); step(0.2); rumbles.length = 0;');
+      await go('sim.bus.quiet = true; window.fake = null; settings.invertY = false; settings.sensitivity = 1; settings.rumble = 1; settings.mouseSteer = false; settings.ltMode = "speed"; delete settings.bindings; input.setContext("menu"); step(0.2); input.setContext("game"); step(0.2); rumbles.length = 0;');
       await fn(); passed++; console.log(`ok   ${name}`);
     } catch (err) { failed++; console.log(`FAIL ${name}\n     ${err.message.split('\n').slice(0, 8).join('\n     ')}`); }
   };
@@ -64,11 +66,76 @@ try {
       settings.ltMode = 'turn'; step(); const u0 = input.state.tuck; press(6, 0.5); step(); const u1 = input.state.tuck; press(6, 1); step(); const u2 = input.state.tuck; press(6, 0); settings.ltMode = 'speed';
       return { wake, rt, swapped: [u0, u1, u2], t0, t1, t2, look, actions: names() };`);
     assert.deepEqual(r.wake.filter((n) => !n.startsWith('input:device')), [], 'the waking press does nothing in a run');
-    assert.deepEqual(r.rt, { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 }, 'RT does nothing');
+    assert.deepEqual(r.rt, IDLE, 'RT does nothing');
     assert.equal(r.swapped[0], 1, 'swapped: folded until LT is held'); near(r.swapped[1], 0.51, 0.03); assert.equal(r.swapped[2], 0);
     assert.equal(r.t0, 0); near(r.t1, 0.49, 0.03); assert.equal(r.t2, 1);
     assert.ok(r.look[0] > 0.6 && r.look[1] > 0.6, 'stick up looks up');
     assert.deepEqual(r.actions, ['input:camera', 'input:respawn', 'input:restart'], 'one event per press');
+  });
+
+  await test('tricks and slow time: held buttons on the controller and the keyboard', async () => {
+    const r = await go(`plug(); press(0); step(); press(0, 0); step();
+      const get = () => { const { backflip, twist, focus } = input.state; return [backflip, twist, focus].map(Number).join(''); };
+      const out = []; for (const b of [0, 1, 5]) { press(b); step(0.2); out.push(get()); press(b, 0); step(); out.push(get()); } return out;`);
+    assert.deepEqual(r, ['100', '000', '010', '000', '001', '000']);
+    const keys = [];
+    for (const k of ['Space', 'KeyC', 'KeyF']) {
+      await page.keyboard.down(k); keys.push(await go('step(); const s = input.state; return [s.backflip, s.twist, s.focus].map(Number).join("");')); await page.keyboard.up(k);
+    }
+    assert.deepEqual(keys, ['100', '010', '001']);
+    // Pressed and let go between two frames: still seen, once.
+    await page.keyboard.press('Space');
+    assert.deepEqual(await go('step(); const a = input.state.backflip; step(); return [a, input.state.backflip];'), [true, false]);
+  });
+
+  await test('buttons can be moved: tuck on a button, tricks on triggers, events follow', async () => {
+    const r = await go(`plug(); press(0); step(); press(0, 0); step();
+      settings.bindings = { pad: { backflip: 7, twist: 11, focus: 12, tuck: 0, camera: 1, respawn: 6, restart: 2 } };
+      const get = () => { const s = input.state; return [s.backflip, s.twist, s.focus, s.tuck].map(Number).join(''); };
+      const hold = (b, v = 1) => { press(b, v); step(0.1); const g = get(); press(b, 0); step(); return g; };
+      const out = { rt: hold(7), r3: hold(11), up: hold(12), a: hold(0), half: hold(6, 0.5) }; events.length = 0;
+      for (const b of [1, 6, 2, 3, 8]) hold(b); out.events = names();
+      settings.ltMode = 'turn'; step(); out.free = input.state.tuck; out.held = hold(0); 
+      settings.ltMode = 'speed'; settings.bindings = { pad: { tuck: 7, focus: 6 } }; step(); press(7, 0.5); step(); out.analogue = input.state.tuck; press(7, 0);
+      return out;`);
+    assert.deepEqual([r.rt, r.r3, r.up, r.a, r.half], ['1000', '0100', '0010', '0001', '0000']);
+    assert.deepEqual(r.events, ['input:camera', 'input:respawn', 'input:restart'], 'the old buttons do nothing any more');
+    assert.equal(r.free, 1); assert.equal(r.held, '0000', 'swapped tuck works on a button too');
+    near(r.analogue, 0.49, 0.03);
+  });
+
+  await test('keys can be moved: arrows steer until they get another job, both Shifts until tuck moves', async () => {
+    const held = async (code, key, read) => { await go(code); await page.keyboard.down(key); const v = await go(`step(0.8); return input.state.${read};`); await page.keyboard.up(key); await go('step(1);'); return v; };
+    near(await held('', 'ArrowRight', 'steerX'), 1); near(await held('', 'ShiftRight', 'tuck'), 1); near(await held('', 'ShiftLeft', 'tuck'), 1);
+    const moved = 'settings.bindings = { keys: { left: "KeyJ", right: "KeyL", backflip: "ArrowRight", tuck: "KeyT", camera: "ShiftRight" } };';
+    near(await held(moved, 'KeyL', 'steerX'), 1); near(await held(moved, 'ArrowLeft', 'steerX'), -1); near(await held(moved, 'KeyD', 'steerX'), 0);
+    near(await held(moved, 'ArrowRight', 'steerX'), 0); assert.equal(await held(moved, 'ArrowRight', 'backflip'), true);
+    near(await held(moved, 'KeyT', 'tuck'), 1); near(await held(moved, 'ShiftLeft', 'tuck'), 0);
+    await go(moved); await page.keyboard.press('ShiftRight'); await page.keyboard.press('KeyV');
+    assert.deepEqual(await page.evaluate(() => sim.events.map((x) => x.name)), ['input:camera']);
+  });
+
+  await test('listening for a button: the press is reported and does nothing else, Menu and Esc cancel', async () => {
+    const r = await go(`plug(); press(0); step(); press(0, 0); step(); input.setContext('menu'); step(); events.length = 0;
+      const listen = () => { events.length = 0; sim.bus.emit('input:capture', { on: true }); };
+      const seen = () => events.map((e) => e.name === 'input:captured' ? JSON.stringify(e.data) : e.name + (e.data?.dir ?? ''));
+      const out = {}, tap = (b) => { press(b); step(0.8); press(b, 0); step(); };
+      press(0); step(); listen(); step(0.8); out.held = seen(); press(0, 0); step(); 
+      for (const b of [0, 1, 5, 7, 13, 2, 9]) { listen(); tap(b); out[b] = seen(); }
+      events.length = 0; axes(0, 0.9); listen(); step(1); out.stick = seen(); axes(0, 0); step(); sim.bus.emit('input:capture', { on: false }); events.length = 0;
+      tap(13); tap(2); out.after = seen();
+      listen(); window.fake = null; step(); out.unplugged = seen(); return out;`);
+    assert.deepEqual(r.held, [], 'the press that started it does not count');
+    for (const b of [0, 1, 5, 7, 13, 2]) assert.deepEqual(r[b], [`{"device":"pad","input":${b}}`], `button ${b}`);
+    assert.deepEqual(r[9], ['{"device":null}']); assert.deepEqual(r.stick, []);
+    assert.equal(r.after[0], 'ui:navdown'); assert.equal(r.after.at(-1), 'ui:apply');
+    assert.ok(r.unplugged.includes('{"device":null}'), r.unplugged.join());
+    for (const k of ['Enter', 'ArrowDown', 'KeyF', 'ControlLeft', 'Escape']) {
+      await page.evaluate(() => { sim.bus.emit('input:capture', { on: true }); sim.events.length = 0; });
+      await page.keyboard.down(k); await page.evaluate(() => { for (let i = 0; i < 40; i++) sim.input.update(1 / 60); });
+      const e = await page.evaluate(() => sim.events.filter((x) => x.name !== 'input:device').map((x) => x.name + JSON.stringify(x.data))); await page.keyboard.up(k);
+      assert.deepEqual(e, [k === 'Escape' ? 'input:captured{"device":null}' : `input:captured{"device":"keys","input":"${k}"${k === 'ControlLeft' ? ',"refused":true' : ''}}`]);
+    }
   });
 
   await test('menu navigation: d-pad, stick, hold to repeat, same speed at any frame rate', async () => {
@@ -84,7 +151,7 @@ try {
     assert.ok(Math.abs(r.at60.length - r.at240.length) <= 1);
     assert.deepEqual(r.stick, ['ui:nav:right', 'ui:nav:up']);
     assert.deepEqual(r.buttons, ['ui:confirm', 'ui:back', 'ui:tab:-1', 'ui:tab:1'], 'one event per press, LB and RB too');
-    assert.deepEqual(r.idle, { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 });
+    assert.deepEqual(r.idle, IDLE);
   });
 
   await test('held buttons do not leak between menu and game', async () => {
@@ -153,7 +220,7 @@ try {
     s = await look(); assert.equal(s.device, 'keyboard', 'mouse in flight'); assert.equal(s.canvas, 'none', 'never a pointer in flight');
   });
 
-  await test('keyboard: steering ramps, W is nose down, tuck, actions, Space does nothing in flight', async () => {
+  await test('keyboard: steering ramps, W is nose down, tuck, actions', async () => {
     for (const k of ['KeyS', 'ArrowLeft', 'Space', 'ShiftLeft']) await page.keyboard.down(k);
     const r = await go('step(1 / 60); const a = { ...input.state }; step(0.6); return { a, b: { ...input.state } };');
     for (const k of ['KeyS', 'ArrowLeft', 'Space', 'ShiftLeft']) await page.keyboard.up(k);
@@ -172,7 +239,8 @@ try {
 
   await test('keyboard menus, and Enter held into a run does nothing', async () => {
     await go('input.setContext("menu"); step(0.1);');
-    await page.keyboard.down('ArrowDown'); const nav = await go('step(1); return names();'); await page.keyboard.up('ArrowDown');
+    await page.keyboard.down('ArrowDown'); const nav = await page.evaluate(() => { for (let i = 0; i < 60; i++) sim.input.update(1 / 60); return sim.events.splice(0).map((e) => e.name + ':' + e.data.dir); }); await page.keyboard.up('ArrowDown');
+    await go('step();'); for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown'); assert.equal(await page.evaluate(() => sim.events.length), 3, 'three taps within one frame');
     assert.ok(nav.length >= 6 && nav.length <= 8 && nav.every((n) => n === 'ui:nav:down'), nav.join());
     await go(''); await page.keyboard.press('Enter'); await page.keyboard.press('Escape');
     assert.deepEqual(await page.evaluate(() => sim.events.map((x) => x.name)), ['ui:confirm', 'ui:back']);

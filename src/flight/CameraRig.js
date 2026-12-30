@@ -28,6 +28,8 @@ const NEAR_TIGHT = 0.08;
 const LENS_ROOM = 0.6;                                     // m around the lens that must be empty for the normal near plane
 const BRIEF = 0.22;                                        // seconds a moving obstacle may cover the pilot
 const ROOM_IN = 12, ROOM_OUT = 3;                          // how quickly looking around gives way to a wall, and recovers
+const TRICK_ROOM = { backflip: 0.6, twist: 0.4 };          // m further back, so the whole body is seen turning
+const NOD = 7 * DEG, TILT = 11 * DEG;                      // all that first person feels of a backflip and a twist
 const CORNERS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -57,6 +59,7 @@ export class CameraRig {
     /** @type {'chase'|'first'} */
     this.mode = 'chase';
     this.fov = FOV_MIN;
+    this.stillness = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') ?? { matches: false };
   }
 
   setCollision(collisionWorld) { this.#collision = collisionWorld; }
@@ -69,6 +72,16 @@ export class CameraRig {
   /** Adds camera shake, 0..1. Repeated hits build up to a limit. */
   shake(amount) { this.#trauma = Math.min(1, this.#trauma + amount); }
 
+  /** What the pilot is doing: null or { id, time, duration, dir }. The view stays steady; only the body turns. */
+  setTrick(trick) {
+    const at = trick ? clamp(trick.time / trick.duration, 0, 1) : 0;
+    this.#trickRoom = trick ? (TRICK_ROOM[trick.id] ?? 0) * (1 - smoothstep(0.7, 1, at)) : 0;
+    const hint = trick && !this.stillness.matches ? smoothstep(0, 0.3, at) * (1 - smoothstep(0.35, 1, at)) : 0;
+    this.#nodGoal = trick?.id === 'backflip' ? NOD * hint : 0;
+    this.#tiltGoal = trick?.id === 'twist' ? -TILT * hint * trick.dir : 0;
+  }
+  #trickRoom = 0; #back = 0; #nodGoal = 0; #nod = 0; #tiltGoal = 0; #tilt = 0;
+
   /** Jumps straight to the resting view, for starts and respawns. */
   snap(view) {
     this.#lastPos.copy(view.pos); this.#moving.set(0, 0, 0);
@@ -77,6 +90,7 @@ export class CameraRig {
     this.#roll = this.mode === 'first' ? view.roll * 0.72 : view.roll * 0.35;
     this.#lead = this.#leadUp = this.#lookYaw = this.#lookPitch = 0;
     this.#stretch = 0; this.#boost = 0; this.#clear = 1; this.#trauma = 0;
+    this.#back = this.#nod = this.#tilt = 0;
     this.#turnRate = 0; this.#lastYaw = null; this.#room = 1; this.#covered = 0;
     this.fov = this.#targetFov(view);
     this.#place(view, Infinity);
@@ -115,6 +129,11 @@ export class CameraRig {
     this.#boost += ((view.boosting ? 1 : 0) - this.#boost) * ease(view.boosting ? 7 : 2.5, dt);
     // Boost pulls away from the camera for a moment.
     this.#stretch += (this.#boost * 1.5 + smoothstep(30, 90, view.speed) * 0.5 - this.#stretch) * ease(4, dt);
+    // Not while looking around: a longer arm sweeping past rock has further to jump in.
+    const watching = 1 - Math.min(1, Math.hypot(this.#lookYaw, this.#lookPitch) * 1.5);
+    this.#back += (this.#trickRoom * watching - this.#back) * ease(4, dt);
+    this.#nod += (this.#nodGoal - this.#nod) * ease(12, dt);
+    this.#tilt += (this.#tiltGoal - this.#tilt) * ease(12, dt);
     this.fov += (this.#targetFov(view) - this.fov) * ease(4, dt);
 
     this.#trauma = Math.max(0, this.#trauma - 1.5 * dt);
@@ -162,12 +181,12 @@ export class CameraRig {
 
     if (first) {
       camera.position.copy(EYE).applyQuaternion(view.quat).add(view.pos);
-      this.#direction(view.yaw + this.#lead * 0.4 + lookYaw, clamp(view.pitch + lookPitch, -1.5, 1.5), this.#aim);
-      this.#orient(this.#aim, this.#roll);
+      this.#direction(view.yaw + this.#lead * 0.4 + lookYaw, clamp(view.pitch + lookPitch + this.#nod, -1.5, 1.5), this.#aim);
+      this.#orient(this.#aim, this.#roll + this.#tilt);
     } else {
       // The view widens with speed, so move in to keep the pilot a similar size on screen.
       const zoom = Math.tan(FOV_MIN * DEG / 2) / Math.tan(this.fov * DEG / 2);
-      const distance = (DISTANCE + this.#stretch) * lerp(1, zoom, 0.85);
+      const distance = (DISTANCE + this.#stretch + this.#back) * lerp(1, zoom, 0.85);
       // Rolled, the view turns "into the turn" partly into "down the screen"; sit lower to keep the pilot central.
       const lean = Math.min(1, Math.abs(this.#roll) / 0.38);
       const height = HEIGHT * lerp(1, zoom, 0.6) * (1 - 0.5 * lean);

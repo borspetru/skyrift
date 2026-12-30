@@ -210,13 +210,14 @@ export class City {
 
   /**
    * Fills the grid. `skip(x, z)` leaves lots empty; `fixed` = [{ lot: [x, z], ...tower options }] sets some by hand.
-   * `strips` are extra samples ({ x, z, clear }) such as a viaduct.
+   * `strips` are extra samples ({ x, z, clear }) such as a viaduct. A generator, like a course's build().
    */
-  layout({ min, max, skip = () => false, fixed = [], strips = [] }) {
+  *layout({ min, max, skip = () => false, fixed = [], strips = [] }) {
     const { rng } = this, byLot = new Map(fixed.map((f) => [`${f.lot}`, f]));
     for (let gx = Math.floor(min[0] / PITCH); gx <= max[0] / PITCH; gx++) for (let gz = Math.floor(min[1] / PITCH); gz <= max[1] / PITCH; gz++) {
       const x = gx * PITCH + PITCH / 2, z = gz * PITCH + PITCH / 2, set = byLot.get(`${[x, z]}`);
       if (skip(x, z) && !set) continue;
+      yield;
       const near = this.nearest(x, z), py = near.p.y;
       const m = rng.range(27, 34), m2 = rng.range(27, 34), full = [x - m, x + m, z - m2, z + m2];
       let rect = set?.rect ?? this.#fit(full, strips), h, d = near.d;
@@ -299,12 +300,13 @@ export class City {
   }
 
   /** Turns everything collected into meshes. */
-  finish() {
+  *finish() {
     this.solid.flush();
     for (const c of [...this.chunks, ...Object.values(this.far)]) for (const [name, q] of Object.entries(c)) {
+      yield;
       addQuads(this.ctx, q, this.mats[name], { cast: false, name: `city:${name}` });
     }
-    for (const c of this.chunks) addShadowProxy(this.ctx, Object.entries(c).filter(([name]) => !GLOWING.has(name)).map(([, q]) => q), this.mats.concrete);
+    for (const c of this.chunks) { yield; addShadowProxy(this.ctx, Object.entries(c).filter(([name]) => !GLOWING.has(name)).map(([, q]) => q), this.mats.concrete); }
   }
 }
 

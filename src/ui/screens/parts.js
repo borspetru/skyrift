@@ -15,8 +15,8 @@ export function menuItem(ui, { key, label, note, onconfirm, locked, main }) {
 
 /** Row of prompts at the bottom of a screen. Prompts with a handler can be clicked. */
 export function footer(...prompts) {
-  return h('footer.prompts', null, prompts.filter(Boolean).map(({ action, label, onclick }) =>
-    h(onclick ? 'button.prompt' : 'div.prompt', onclick ? { type: 'button', tabindex: '-1', onclick } : null, glyph(action), h('span', null, label))));
+  return h('footer.prompts', null, prompts.filter(Boolean).map(({ action, label, onclick, cls }) =>
+    h(`${onclick ? 'button' : 'div'}.prompt${cls ? `.${cls}` : ''}`, onclick ? { type: 'button', tabindex: '-1', onclick } : null, glyph(action), h('span', null, label))));
 }
 
 /**

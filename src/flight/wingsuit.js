@@ -13,16 +13,28 @@ const SSS = 0.7;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 const v3 = () => new Vector3();
-const _a = v3(), _b = v3(), _c = v3(), _d = v3(), _p = v3(), _u = v3(), _w = v3(), _n = v3();
+const _w = v3();
 
-/** Point on a smooth bend through three joints; `mid` is the parameter of the middle joint. */
-function bend(p0, p1, p2, t, mid, out) {
-  // Quadratic that passes through p1 at `mid`, blended with the straight limb so it follows the bones closely.
-  const l0 = (t - mid) * (t - 1) / (mid), l1 = t * (t - 1) / (mid * (mid - 1)), l2 = t * (t - mid) / (1 - mid);
-  _u.copy(p0).multiplyScalar(l0).addScaledVector(p1, l1).addScaledVector(p2, l2);
-  if (t < mid) out.lerpVectors(p0, p1, t / mid); else out.lerpVectors(p1, p2, (t - mid) / (1 - mid));
-  return out.lerp(_u, 0.35);
+/**
+ * How much each of three joints counts for a point `t` along a limb whose middle joint is at `mid`: a quadratic through all
+ * three, blended with the straight limb so it follows the bones closely. Constant, so it is worked out once.
+ */
+function bend(t, mid) {
+  const l = [(t - mid) * (t - 1) / mid, t * (t - 1) / (mid * (mid - 1)), t * (t - mid) / (1 - mid)];
+  const k = t < mid ? t / mid : (t - mid) / (1 - mid), straight = t < mid ? [1 - k, k, 0] : [0, 1 - k, k];
+  return l.map((x, i) => 0.35 * x + 0.65 * straight[i]);
 }
+const along = (n, fn) => Array.from({ length: n + 1 }, (_, i) => fn(i / n));
+/** sin and cos of `k v` down the chord. A ripple sin(k v + phase) then needs one sin and cos per column instead of per point. */
+const ripple = (k) => [Float64Array.from(along(NV, (v) => Math.sin(k * v))), Float64Array.from(along(NV, (v) => Math.cos(k * v)))];
+
+const LEADING = along(NS, (u) => bend(u, 0.53)), BODY = along(NV, (v) => bend(v, 0.6)), LEG = along(NV, (v) => bend(v, 0.5));
+const CELL = along(NS, (u) => Math.abs(Math.sin(u * RIBS * Math.PI)));
+const ARM_BELLY = along(NV, (v) => Math.sin(Math.min(1, v * 1.08) * Math.PI) ** 0.8), LEG_BELLY = along(NV, (v) => Math.sin(Math.min(1, v * 1.05) * Math.PI));
+const CHORD_SIN = along(NV, (v) => Math.sin(v * Math.PI)), ROOT = along(NV, Math.sqrt);
+const [S9, C9] = ripple(9), [S5, C5] = ripple(5), [S14, C14] = ripple(14), [S8, C8] = ripple(8), [S4, C4] = ripple(4);
+/** Two edges of the patch, sampled down the chord. */
+const _e0 = new Float64Array((NV + 1) * 3), _e1 = new Float64Array((NV + 1) * 3), _skin = new Float32Array((NS + 1) * (NV + 1) * 3);
 
 class Panel {
   /** `flip`: the span runs right to left, so winding and normals are mirrored. */
@@ -58,53 +70,37 @@ class Panel {
     this.mesh.castShadow = this.mesh.receiveShadow = true;
   }
 
-  /** Writes mid-surface point and half thickness for a grid vertex. */
-  set(i, j, p, half) {
-    const k = i * (NV + 1) + j;
-    this.mid[k * 3] = p.x; this.mid[k * 3 + 1] = p.y; this.mid[k * 3 + 2] = p.z;
-    this.half[k] = half;
-  }
-
   /** Builds both skins and their normals from the mid surface. The first skin is on the pilot's back. */
   finish() {
-    const { flip, mid, half, position, normal, count } = this, W = NV + 1;
+    const { flip, mid, half, position, normal, count } = this, sign = flip ? -1 : 1;
     // Skins first...
-    for (let i = 0; i <= NS; i++) {
-      for (let j = 0; j <= NV; j++) {
-        const k = i * W + j;
-        this.#tangents(mid, 0, i, j);
-        _n.crossVectors(_w, _u);
-        if (flip) _n.negate();
-        if (_n.lengthSq() < 1e-14) _n.set(0, 1, 0); else _n.normalize();
-        const h = half[k];
-        for (let layer = 0; layer < 2; layer++) {
-          const o = (layer * count + k) * 3, s = layer ? -0.75 * h : h;
-          position[o] = mid[k * 3] + _n.x * s; position[o + 1] = mid[k * 3 + 1] + _n.y * s; position[o + 2] = mid[k * 3 + 2] + _n.z * s;
-        }
-      }
+    normals(mid, 0, sign, 1, _skin, 0);
+    for (let k = 0, o = 0, q = count * 3; k < count; k++) {
+      const h = half[k], g = -0.75 * h;
+      for (let n = 0; n < 3; n++, o++, q++) { position[o] = mid[o] + _skin[o] * h; position[q] = mid[o] + _skin[o] * g; }
     }
     // ...then normals of the finished skins, so folds and ribs catch the light.
-    for (let layer = 0; layer < 2; layer++) {
-      const base = layer * count;
-      for (let i = 0; i <= NS; i++) {
-        for (let j = 0; j <= NV; j++) {
-          this.#tangents(position, base, i, j);
-          _n.crossVectors(_w, _u);
-          if (flip !== (layer === 1)) _n.negate();
-          if (_n.lengthSq() < 1e-14) _n.set(0, layer ? -1 : 1, 0); else _n.normalize();
-          _n.toArray(normal, (base + i * W + j) * 3);
-        }
-      }
-    }
+    normals(position, 0, sign, 1, normal, 0);
+    normals(position, count * 3, -sign, -1, normal, count * 3);
     this.geometry.attributes.position.needsUpdate = true;
     this.geometry.attributes.normal.needsUpdate = true;
   }
+}
 
-  /** Surface directions at a grid vertex: _u along the span, _w along the chord. `a` holds a grid starting at `base`. */
-  #tangents(a, base, i, j) {
-    const W = NV + 1, row = base + i * W;
-    _u.fromArray(a, (base + Math.min(NS, i + 1) * W + j) * 3).sub(_p.fromArray(a, (base + Math.max(0, i - 1) * W + j) * 3));
-    _w.fromArray(a, (row + Math.min(NV, j + 1)) * 3).sub(_p.fromArray(a, (row + Math.max(0, j - 1)) * 3));
+/** Normals of the grid in `a` from index `base` on, by the neighbours of each vertex. `up`: y where the cloth is folded to nothing. */
+function normals(a, base, sign, up, out, to) {
+  const W = (NV + 1) * 3;
+  for (let i = 0; i <= NS; i++) {
+    const row = base + i * W, next = i < NS ? W : 0, last = i > 0 ? W : 0;
+    for (let j = 0; j <= NV; j++, to += 3) {
+      const o = row + j * 3, u1 = o + next, u0 = o - last, w1 = j < NV ? o + 3 : o, w0 = j > 0 ? o - 3 : o;
+      const ux = a[u1] - a[u0], uy = a[u1 + 1] - a[u0 + 1], uz = a[u1 + 2] - a[u0 + 2];
+      const wx = a[w1] - a[w0], wy = a[w1 + 1] - a[w0 + 1], wz = a[w1 + 2] - a[w0 + 2];
+      const x = wy * uz - wz * uy, y = wz * ux - wx * uz, z = wx * uy - wy * ux, d = x * x + y * y + z * z;
+      if (d < 1e-14) { out[to] = 0; out[to + 1] = up; out[to + 2] = 0; continue; }
+      const k = sign / Math.sqrt(d);
+      out[to] = x * k; out[to + 1] = y * k; out[to + 2] = z * k;
+    }
   }
 }
 
@@ -175,7 +171,8 @@ export class Wingsuit {
 
   /**
    * @param rig solved PilotRig
-   * @param pose { time, tuck, wind (0..1 with speed), pull, turn, crash (0..1: no air in the cells, cloth hangs loose) }
+   * @param pose { time, tuck, wind (0..1 with speed), pull, turn, crash (0..1: no air in the cells, cloth hangs loose),
+   *   gather (0..1: limbs drawn in, cloth folded between them), air (-1..1: blown from the back .. from the belly) }
    */
   update(rig, pose) {
     this.#arm(rig, 'L', this.left, this.tipL, pose);
@@ -183,7 +180,7 @@ export class Wingsuit {
     this.#leg(rig, pose);
   }
 
-  #arm(rig, side, panel, tip, { time, tuck, wind, turn, crash = 0 }) {
+  #arm(rig, side, panel, tip, { time, tuck, wind, turn, crash = 0, gather = 0, air = 0 }) {
     const s = side === 'R' ? 1 : -1;
     const [shoulder, elbow, wrist, armpit, hip, knee, cornerBody] = this.points;
     shoulder.copy(rig.joint(`upperArm${side}`)); elbow.copy(rig.joint(`foreArm${side}`)); wrist.copy(rig.joint(`hand${side}`));
@@ -194,61 +191,71 @@ export class Wingsuit {
     cornerBody.lerpVectors(hip, knee, 0.97);
     // Wing tip: just past the hand and behind it.
     tip.copy(wrist).sub(elbow).normalize().multiplyScalar(0.1).add(wrist);
-    tip.z += 0.24 - tuck * 0.14;
+    tip.z += (0.24 - tuck * 0.14) * (1 - gather);
+    if (gather > 0) tip.addScaledVector(_w.subVectors(hip, wrist).normalize(), 0.09 * gather); // slack, hanging towards the hip
     const loaded = 1 + turn * s * 0.35;                 // the outer wing carries more in a turn
-    const billow = (0.055 + 0.05 * wind) * loaded * (1 - 0.35 * tuck) * (1 - 1.5 * crash);
-    const flutter = 0.004 + 0.02 * wind * wind + 0.01 * wind;
+    const billow = (0.055 + 0.05 * wind) * loaded * (1 - 0.35 * tuck) * (1 - 1.5 * crash) * (1 - 0.75 * gather) + 0.11 * air * (1 - 0.6 * gather);
+    const flutter = (0.004 + 0.02 * wind * wind + 0.01 * wind) * (1 + gather);
     const seed = s * 1.7;
-    for (let i = 0; i <= NS; i++) {
-      const u = i / NS;
-      bend(shoulder, elbow, wrist, u, 0.53, _a);                       // leading edge
-      _c.lerpVectors(cornerBody, tip, u);                               // trailing edge, cut in like a real suit
+    for (let j = 0, o = 0; j <= NV; j++, o += 3) {
+      const v = j / NV, [b0, b1, b2] = BODY[j];
+      _e0[o] = armpit.x * b0 + hip.x * b1 + cornerBody.x * b2; _e0[o + 1] = armpit.y * b0 + hip.y * b1 + cornerBody.y * b2; _e0[o + 2] = armpit.z * b0 + hip.z * b1 + cornerBody.z * b2; // body side
+      _e1[o] = wrist.x + (tip.x - wrist.x) * v; _e1[o + 1] = wrist.y + (tip.y - wrist.y) * v; _e1[o + 2] = wrist.z + (tip.z - wrist.z) * v;                                             // tip side
+    }
+    const { mid, half } = panel;
+    for (let i = 0, k = 0, o = 0; i <= NS; i++) {
+      const u = i / NS, [a0, a1, a2] = LEADING[i];
+      // Leading edge...
+      const ax = shoulder.x * a0 + elbow.x * a1 + wrist.x * a2, ay = shoulder.y * a0 + elbow.y * a1 + wrist.y * a2, az = shoulder.z * a0 + elbow.z * a1 + wrist.z * a2;
+      // ...and trailing edge, cut in like a real suit.
       const cut = Math.sin(u * Math.PI);
-      _c.z -= cut * 0.07 * (1 - tuck); _c.y += cut * billow * 0.35;
-      const cell = Math.abs(Math.sin(u * RIBS * Math.PI));
+      const cx = cornerBody.x + (tip.x - cornerBody.x) * u, cy = cornerBody.y + (tip.y - cornerBody.y) * u + cut * billow * 0.35, cz = cornerBody.z + (tip.z - cornerBody.z) * u - cut * 0.07 * (1 - tuck) * (1 - gather);
       const spanFade = Math.min(1, u * 5) * Math.min(1, (1 - u) * 6 + 0.12);
-      for (let j = 0; j <= NV; j++) {
-        const v = j / NV;
-        bend(armpit, hip, cornerBody, v, 0.6, _b);                     // body side
-        _d.lerpVectors(wrist, tip, v);                                  // tip side
-        const e = (1 - u) * (1 - v), f = (1 - u) * v, g = u * (1 - v), h = u * v;
-        _p.copy(_a).multiplyScalar(1 - v).addScaledVector(_c, v).addScaledVector(_b, 1 - u).addScaledVector(_d, u)
-          .addScaledVector(shoulder, -e).addScaledVector(cornerBody, -f).addScaledVector(wrist, -g).addScaledVector(tip, -h);
-        const fold = crash * (0.05 * Math.sin(v * 11 + u * 6 + time * 9 + seed) + 0.035 * Math.sin(u * 19 - v * 5 - time * 13));
-        const belly = Math.sin(Math.min(1, v * 1.08) * Math.PI) ** 0.8;
-        const wave = Math.sin(v * 9 - time * 41 + u * 7 + seed) * 0.6 + Math.sin(v * 5 - time * 63 + u * 13 + seed * 2) * 0.4;
-        _p.y += spanFade * (billow * belly + flutter * wave * v * v + 0.012 * tuck * Math.sin(v * 14 + u * 9 - time * 18) + fold * Math.sqrt(v));
+      const p1 = u * 7 - time * 41 + seed, p2 = u * 13 - time * 63 + seed * 2, p3 = u * 9 - time * 18;
+      const s1 = Math.sin(p1), c1 = Math.cos(p1), s2 = Math.sin(p2), c2 = Math.cos(p2), s3 = Math.sin(p3), c3 = Math.cos(p3);
+      for (let j = 0, q = 0; j <= NV; j++, k++, o += 3, q += 3) {
+        const v = j / NV, r = 1 - u, w = 1 - v, e = r * w, f = r * v, g = u * w, h = u * v;
+        const wave = (S9[j] * c1 + C9[j] * s1) * 0.6 + (S5[j] * c2 + C5[j] * s2) * 0.4;
+        const fold = crash > 0 ? crash * (0.05 * Math.sin(v * 11 + u * 6 + time * 9 + seed) + 0.035 * Math.sin(u * 19 - v * 5 - time * 13)) : 0;
+        mid[o] = ax * w + cx * v + _e0[q] * r + _e1[q] * u - shoulder.x * e - cornerBody.x * f - wrist.x * g - tip.x * h;
+        mid[o + 1] = ay * w + cy * v + _e0[q + 1] * r + _e1[q + 1] * u - shoulder.y * e - cornerBody.y * f - wrist.y * g - tip.y * h
+          + spanFade * (billow * ARM_BELLY[j] + flutter * wave * v * v + 0.012 * tuck * (S14[j] * c3 + C14[j] * s3) + fold * ROOT[j]);
+        mid[o + 2] = az * w + cz * v + _e0[q + 2] * r + _e1[q + 2] * u - shoulder.z * e - cornerBody.z * f - wrist.z * g - tip.z * h;
         // Thickness: wraps the arm at the front, tapers to nothing at the trailing edge.
-        const taper = (1 - v) * (0.046 + 0.05 * Math.sqrt(v)) * (0.62 + 0.38 * (1 - u)) * (1 - 0.6 * crash);
-        panel.set(i, j, _p, taper + cell * 0.011 * (1 - crash) * Math.sin(v * Math.PI) + 0.0015);
+        half[k] = w * (0.046 + 0.05 * ROOT[j]) * (0.62 + 0.38 * r) * (1 - 0.6 * crash) + CELL[i] * 0.011 * (1 - crash) * CHORD_SIN[j] + 0.0015;
       }
     }
     panel.finish();
   }
 
-  #leg(rig, { time, tuck, wind, pull, crash = 0 }) {
+  #leg(rig, { time, tuck, wind, pull, crash = 0, gather = 0, air = 0 }) {
     const [hipL, kneeL, footL, hipR, kneeR, footR] = this.points;
     for (let n = 0; n < 2; n++) {
       const side = n ? 'R' : 'L', s = n ? 1 : -1, hip = this.points[n * 3], knee = this.points[n * 3 + 1], foot = this.points[n * 3 + 2];
-      hip.copy(rig.joint(`thigh${side}`)); hip.x -= s * 0.045; hip.z += 0.05;
+      hip.copy(rig.joint(`thigh${side}`)); hip.x -= s * 0.045; hip.z += 0.05 * (1 - gather);
       knee.copy(rig.joint(`shin${side}`)); foot.copy(rig.joint(`foot${side}`));
-      foot.z += 0.05;
+      if (gather > 0) hip.addScaledVector(_w.subVectors(knee, hip).normalize(), 0.1 * gather); // between the thighs, not behind them
+      foot.z += 0.05 * (1 - gather);
+      if (gather > 0) foot.addScaledVector(_w.subVectors(foot, knee).normalize(), 0.05 * gather);
     }
-    const billow = (0.04 + 0.045 * wind) * (1 + pull * 0.4) * (1 - 0.6 * tuck) * (1 - 1.5 * crash);
+    const billow = (0.04 + 0.045 * wind) * (1 + pull * 0.4) * (1 - 0.6 * tuck) * (1 - 1.5 * crash) * (1 - gather) + 0.09 * air * (1 - 0.6 * gather);
     const flutter = 0.003 + 0.022 * wind * wind;
-    for (let i = 0; i <= NS; i++) {
+    for (let j = 0, o = 0; j <= NV; j++, o += 3) {
+      const [b0, b1, b2] = LEG[j];
+      _e0[o] = hipL.x * b0 + kneeL.x * b1 + footL.x * b2; _e0[o + 1] = hipL.y * b0 + kneeL.y * b1 + footL.y * b2; _e0[o + 2] = hipL.z * b0 + kneeL.z * b1 + footL.z * b2;
+      _e1[o] = hipR.x * b0 + kneeR.x * b1 + footR.x * b2; _e1[o + 1] = hipR.y * b0 + kneeR.y * b1 + footR.y * b2; _e1[o + 2] = hipR.z * b0 + kneeR.z * b1 + footR.z * b2;
+    }
+    const { mid, half } = this.legs;
+    for (let i = 0, k = 0, o = 0; i <= NS; i++) {
       const u = i / NS, across = Math.sin(u * Math.PI);
-      const cell = Math.abs(Math.sin(u * RIBS * Math.PI));
-      for (let j = 0; j <= NV; j++) {
-        const v = j / NV;
-        bend(hipL, kneeL, footL, v, 0.5, _a); bend(hipR, kneeR, footR, v, 0.5, _b);
-        _p.lerpVectors(_a, _b, u);
-        _p.z += across * 0.07 * v * (1 - tuck);
-        const wave = Math.sin(v * 8 - time * 47 + u * 5) * 0.6 + Math.sin(v * 4 - time * 71 - u * 9) * 0.4;
-        _p.y += across * (billow * Math.sin(Math.min(1, v * 1.05) * Math.PI) + flutter * wave * v * v
-          + crash * v * (0.06 * Math.sin(v * 9 + u * 8 + time * 10) + 0.04 * Math.sin(u * 17 - time * 12)));
-        const taper = ((1 - v) * 0.075 + 0.02 * (1 - across) * (1 - v)) * (1 - 0.55 * crash);
-        this.legs.set(i, j, _p, taper + cell * 0.009 * across * (1 - v * 0.6) + 0.0015);
+      const p1 = u * 5 - time * 47, p2 = -u * 9 - time * 71, s1 = Math.sin(p1), c1 = Math.cos(p1), s2 = Math.sin(p2), c2 = Math.cos(p2);
+      for (let j = 0, q = 0; j <= NV; j++, k++, o += 3, q += 3) {
+        const v = j / NV, wave = (S8[j] * c1 + C8[j] * s1) * 0.6 + (S4[j] * c2 + C4[j] * s2) * 0.4;
+        const fold = crash > 0 ? crash * v * (0.06 * Math.sin(v * 9 + u * 8 + time * 10) + 0.04 * Math.sin(u * 17 - time * 12)) : 0;
+        mid[o] = _e0[q] + (_e1[q] - _e0[q]) * u;
+        mid[o + 1] = _e0[q + 1] + (_e1[q + 1] - _e0[q + 1]) * u + across * (billow * LEG_BELLY[j] + flutter * wave * v * v + fold);
+        mid[o + 2] = _e0[q + 2] + (_e1[q + 2] - _e0[q + 2]) * u + across * 0.07 * v * (1 - tuck) * (1 - gather);
+        half[k] = ((1 - v) * 0.075 + 0.02 * (1 - across) * (1 - v)) * (1 - 0.55 * crash) + CELL[i] * 0.009 * across * (1 - v * 0.6) + 0.0015;
       }
     }
     this.legs.finish();

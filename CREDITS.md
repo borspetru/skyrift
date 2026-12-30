@@ -12,8 +12,14 @@ https://quaternius.com/packs/universalbasecharacters.html (the download also con
 | Asset | Author | Source | Licence | Used in the game as |
 |---|---|---|---|---|
 | Universal Base Characters | Quaternius | https://quaternius.com/packs/universalbasecharacters.html | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | body and skeleton of the pilot |
+| Universal Animation Library (Standard) | Quaternius | https://quaternius.com/packs/universalanimationlibrary.html | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | closing and opening of the tuck in the backflip: hips, knees and spine, 0.35 s of the clip "Roll" |
 
 The helmet, backpack, suit cut and suit textures were made for SKYRIFT.
+
+The rest of the backflip (arms, head, the swing at the start, the braking at the end) and the whole twist were made for
+SKYRIFT from descriptions of how gymnasts and divers move, not from a recording: the free library has no flip and no twist.
+How fast the body turns is calculated from its weight distribution (segment weights after Winter, Biomechanics and Motor
+Control of Human Movement), so it spins faster with the limbs drawn in.
 
 ## Skies
 
@@ -128,3 +134,13 @@ surfaces use the textures listed above.
 - crane-mast
 - crane-jib
 - catwalk
+
+## Software
+
+| Library | License | Used for |
+|---|---|---|
+| [three.js](https://threejs.org) | MIT | 3D drawing |
+| [postprocessing](https://github.com/pmndrs/postprocessing) | Zlib | bloom, colours and smooth edges |
+| [N8AO](https://github.com/N8python/n8ao) | CC0 1.0 | ambient occlusion |
+| [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) | MIT | collisions |
+| [PeerJS](https://peerjs.com) | MIT | connecting players online |

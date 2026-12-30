@@ -3,12 +3,14 @@ import { FIXED_DT, PILOT_RADIUS, PILOT_RADIUS_TUCKED } from '../core/constants.j
 import { ringCrossing } from '../courses/rings.js';
 import { yawOf, pitchOf } from '../courses/route.js';
 import { GhostPlayer, GhostRecorder } from './Ghost.js';
+import { Focus, FOCUS } from './Focus.js';
 import { Scoring, SCORING, medalFor, splitAgainst } from './Scoring.js';
+import { Tricks, TRICKS } from './Tricks.js';
 
 const COUNTDOWN = 3;
 const QUICK_COUNTDOWN = 1.5; // restarts: still 3-2-1, but quick, so "one more go" costs nothing
 const CRASH_TIME = 0.8;
-const GRACE = 1; // seconds after a respawn in which touching something slides instead of crashing
+const GRACE = 0.8; // seconds after a respawn in which touching something slides instead of crashing
 const OUTRO_LIFT = 3.6; // m/s2 of rising air that cancels the glider's sink, so the final circle never ends
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const aim = new Vector3(), turned = new Quaternion();
@@ -20,16 +22,19 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
  * Moving obstacles use the same clock, so every attempt meets them in the same phase.
  */
 export class Session {
-  /** @param {{bus, course, flight, mode:'time'|'score'|'practice', save?, getSettings?}} o */
-  constructor({ bus, course, flight, mode = 'time', save = null, getSettings = () => ({}) }) {
-    Object.assign(this, { bus, course, flight, mode, save, getSettings });
+  /** @param {{bus, course, flight, mode:'time'|'score'|'practice', save?, getSettings?, bounce?, online?}} o  `online`: a race against friends, so nobody can slow time down. `bounce` glances off everything instead of crashing; only tests that scrape along rock use it */
+  constructor({ bus, course, flight, mode = 'time', save = null, getSettings = () => ({}), bounce = false, online = false }) {
+    Object.assign(this, { bus, course, flight, mode, save, getSettings, bounce, online });
     this.practice = mode === 'practice';
     this.scoring = new Scoring();
     this.recorder = new GhostRecorder();
+    this.tricks = new Tricks({ bus });
+    this.focus = new Focus({ bus });
     this.nextRing = new Vector3();
     this.hud = {
       mode, state: 'countdown', countdown: 3, time: 0, ringIndex: 0, ringTotal: course.rings.length, speed: 0, altitude: 0,
       split: null, score: 0, combo: 1, comboTimer: 0, nextRing: this.nextRing, stalled: false, warning: null,
+      trickReady: null, trick: null, focus: 0, focusOn: false, online,
     };
     this.p0 = new Vector3();
     this.windOut = new Vector3();
@@ -62,6 +67,8 @@ export class Session {
     this.glideS = null;
     this.circling = false;
     this.scoring.reset();
+    this.tricks.reset();
+    this.focus.reset();
     this.recorder.reset();
     this.best = this.practice ? null : this.save?.getBest?.(this.course.def.id, this.mode) ?? null;
     this.ghost = this.practice ? null : GhostPlayer.from(this.save?.getGhost?.(this.course.def.id, this.mode));
@@ -81,6 +88,8 @@ export class Session {
     this.ringIndex = this.checkpoint + 1;
     this.splits.length = Math.min(this.splits.length, this.ringIndex);
     this.scoring.crash();
+    this.tricks.reset();
+    this.focus.stop();
     this.state = 'running';
     this.graceUntil = this.t + GRACE;
     this.course.setRingProgress(this.ringIndex);
@@ -94,6 +103,7 @@ export class Session {
     this.started = true;
     this.tick++;
     this.t = this.tick * FIXED_DT;
+    if (this.state !== 'running') this.tricks.watch(input);
     switch (this.state) {
       case 'countdown':
         if (this.tick >= 0) this.state = 'running';
@@ -113,6 +123,18 @@ export class Session {
     this.#updateHud();
   }
 
+  /** Once per frame with real time. Returns how fast the world runs: 1, or less in slow time. */
+  slowTime(dt, input) {
+    if (this.online) return 1;
+    const scale = this.focus.update(dt, input, this.state === 'running');
+    this.hud.focus = this.focus.meter;
+    this.hud.focusOn = this.focus.on;
+    return scale;
+  }
+
+  /** Buttons that are down now, such as the one that closed the pause menu, do nothing until they are pressed again. */
+  releaseButtons() { this.tricks.release(); this.focus.release(); }
+
   #radius() { return PILOT_RADIUS + (PILOT_RADIUS_TUCKED - PILOT_RADIUS) * this.flight.state.tuck; }
 
   /** Moves the flight model and the course one step, returns the collision (or null). */
@@ -127,23 +149,34 @@ export class Session {
   }
 
   #fly(dt, input) {
-    const { flight, course, scoring, t } = this, s = flight.state;
-    const hit = this.#advance(dt, input);
+    const { flight, course, scoring, tricks, t } = this, s = flight.state;
+    const hit = this.#advance(dt, tricks.step(dt, input, s));
     this.topSpeed = Math.max(this.topSpeed, s.speed);
     this.#flags();
     if (hit) {
-      if (this.practice || t < this.graceUntil) this.#slide(hit);
+      if (this.bounce || t < this.graceUntil) this.#slide(hit);
       else { this.#crash(hit.point, hit.normal, hit.fraction); return; }
     }
+    if (tricks.landed) this.#landTrick(tricks.landed);
     this.#checkRings(dt);
     if (this.state !== 'running') return;
 
     const radius = this.#radius();
     const near = course.collision.nearest(s.pos, SCORING.lowDistance + radius, t);
     const miss = scoring.step(dt, t, near.distance - radius, near.id, s.speed);
-    if (miss) this.bus.emit('run:nearmiss', { distance: miss.distance, points: miss.points });
+    if (miss) {
+      this.focus.add(FOCUS.nearMiss);
+      this.bus.emit('run:nearmiss', { distance: miss.distance, points: miss.points });
+    }
     this.#emitCombo();
     this.#checkBounds();
+  }
+
+  #landTrick(id) {
+    const { boost, charge } = TRICKS[id], points = this.scoring.trick(id, TRICKS[id].points, this.t), share = this.scoring.trickShare;
+    this.flight.addBoost(boost * share);
+    this.focus.add(charge * share);
+    this.bus.emit('trick:land', { id, points });
   }
 
   #checkRings(dt) {
@@ -167,7 +200,7 @@ export class Session {
     this.ringIndex = ring.index + 1;
     this.splits[ring.index] = time;
     this.split = this.mode === 'time' ? splitAgainst(this.best, ring.index, time) : null;
-    if (first) scoring.ring(ring.type);
+    if (first) { scoring.ring(ring.type); this.focus.add(ring.type === 'boost' ? FOCUS.boostRing : FOCUS.ring); }
     if (ring.type !== 'finish') flight.addBoost(ring.type === 'boost' ? SCORING.boostRingBoost : SCORING.ringBoost);
     if (ring.type === 'boost' && s.speed > 1) {
       const v = Math.min(95, s.speed + BOOST_RING_SPEED);
@@ -186,6 +219,8 @@ export class Session {
     const speed = s.speed;
     this.crashes++;
     this.scoring.crash();
+    this.tricks.cancel();
+    this.focus.stop();
     s.pos.lerpVectors(this.p0, s.pos, fraction).addScaledVector(normal, 0.03);
     this.tumble.copy(s.vel).addScaledVector(normal, -1.6 * Math.min(0, s.vel.dot(normal))).multiplyScalar(0.24);
     // The side that hits stops first, so the body rolls over it: the way and the speed decide the spin.
@@ -217,7 +252,7 @@ export class Session {
     if (rate > 1e-3) s.quat.premultiply(turned.setFromAxisAngle(aim.copy(this.spin).divideScalar(rate), rate * dt)).normalize();
   }
 
-  /** Practice and just after a respawn: glance off the surface, keeping most of the speed. */
+  /** Just after a respawn: glance off the surface, keeping most of the speed. */
   #slide(hit) {
     const s = this.flight.state, n = hit.normal;
     s.pos.copy(hit.point).addScaledVector(n, this.#radius() + 0.03);
@@ -235,6 +270,7 @@ export class Session {
 
   /** After the finish: follow the rest of the path, then circle in open air for as long as the results are up. */
   #glide(dt) {
+    this.tricks.coast(dt);
     const s = this.flight.state, { path, outro } = this.course;
     this.glideS = path.project(s.pos, this.glideS ?? path.project(s.pos));
     if (!this.circling && this.glideS < path.length - 25) path.pointAt(this.glideS + 28, aim);
@@ -256,8 +292,7 @@ export class Session {
     const outside = p.x < min[0] || p.x > max[0] || p.y < min[1] || p.y > max[1] || p.z < min[2] || p.z > max[2];
     this.warning = p.x < min[0] + m || p.x > max[0] - m || p.y < min[1] + m * 0.4 || p.y > max[1] - m * 0.4 || p.z < min[2] + m || p.z > max[2] - m ? 'bounds' : null;
     if (!outside) return;
-    if (this.practice) this.respawn();
-    else this.#crash(p, UP);
+    this.#crash(p, UP);
   }
 
   #flags() {
@@ -274,12 +309,14 @@ export class Session {
     const { course, mode, scoring } = this, medals = course.def.medals;
     this.time = time;
     this.state = 'finished';
+    this.tricks.finish();
+    this.focus.stop();
     if (mode === 'score' && medals?.time) scoring.points += Math.max(0, medals.time.bronze - time) * SCORING.timeBonus;
     const previous = this.best && (mode === 'time' ? this.best.time : this.best.score);
     const result = {
       courseId: course.def.id, mode, time, score: scoring.score, medal: medalFor(medals, mode, time, scoring.score),
       best: false, previousBest: Number.isFinite(previous) ? previous : null, splits: Array.from(this.splits), crashes: this.crashes, unlocked: [],
-      nearMisses: scoring.nearMisses, maxCombo: scoring.maxCombo, topSpeed: this.topSpeed, ringsMissed: this.ringsMissed,
+      nearMisses: scoring.nearMisses, tricks: scoring.tricks, maxCombo: scoring.maxCombo, topSpeed: this.topSpeed, ringsMissed: this.ringsMissed,
     };
     if (!this.practice && this.save?.submit) {
       const saved = this.save.submit(result, this.recorder.data());
@@ -304,6 +341,10 @@ export class Session {
     h.combo = this.scoring.combo;
     h.comboTimer = this.scoring.comboTimer;
     h.stalled = s.stalled;
+    h.trickReady = this.state === 'running' ? this.tricks.ready : null;
+    h.trick = this.tricks.state.id;
+    h.focus = this.focus.meter;
+    h.focusOn = this.focus.on;
     h.warning = this.state === 'running' ? this.warning ?? null : null;
     this.nextRing.copy(rings[Math.min(this.ringIndex, rings.length - 1)].center);
   }

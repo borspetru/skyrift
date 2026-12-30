@@ -24,31 +24,72 @@ CONTROLS
   Steer                   Left stick              Mouse, or WASD / arrows
   Look around             Right stick             Hold right button and move
   Tuck (faster, narrower) LT                      Shift
+  Backflip                A                       Space
+  Twist                   B                       C
+  Slow time               RB                      F
   Change camera           Y                       V
   Back to checkpoint      X                       X
   Restart the course      View                    R
   Pause                   Menu                    Esc
 
+  Choose your own buttons and keys in Settings > Buttons. Pick a row, press A,
+  then press the button you want. If it was already used, the two swap.
+
+  Settings are kept when you press "Confirm changes": X, or F on the keyboard.
+
   Menus: stick or D-pad to move, A to choose, B to go back.
          LB and RB (Q and E) switch the tabs at the top of a screen.
 
   Would you rather fly fast all the time and hold LT to turn hard? Set
-  "Holding LT or Shift" to "Turn hard" in Settings > Controls.
+  "Holding the tuck button" to "Turn hard" in Settings > Controls.
 
   Pulling the stick back lifts your nose. If that feels wrong, turn on
   "Invert up and down" in Settings > Controls.
 
 
+TRICKS AND SLOW TIME
+  Backflip      Only while you climb steeply: dive, pull up hard, press.
+  Twist         Only while you turn hard.
+  The game shows the button when a trick is possible. A landed trick gives a
+  short burst of speed, slow time and, in Score Attack, points. Doing the same
+  trick again and again pays less, so mix them. You can still crash in a trick.
+
+  Slow time     Tricks, near misses and rings fill the meter above your speed.
+                From a quarter full you can slow the world down while you steer
+                as usual. Press again to stop.
+
+
 MODES
   Time Attack   Fly through every ring, in order, as fast as you can.
                 A see-through ghost shows your best run.
-  Score Attack  Rings, near misses and low flying earn points. Keep them
-                coming to build a combo of up to 10x. Crashing or missing a
+  Score Attack  Rings, tricks, near misses and low flying earn points. Keep
+                them coming to build a combo of up to 10x. Crashing or missing a
                 ring resets the combo.
-  Practice      No medals. You bounce off things instead of crashing.
+  Practice      No clock and no medals. Learn the course at your own pace.
 
-  In the first two modes, a crash puts you back at the last checkpoint in under a
+  In every mode, a crash puts you back at the last checkpoint in under a
   second. The clock keeps running.
+
+
+PLAYING ONLINE WITH FRIENDS
+  Up to 6 players, each on their own PC, and all of you need the internet.
+
+  1. Everybody needs the same version of the game. Your friends get it from
+     https://github.com/borspetru/skyrift (Code > Download ZIP).
+  2. One player picks Play online > Create a room and sends the code to the
+     others, for example in a chat.
+  3. The others pick Play online > Join a room and type the code.
+  4. The player who made the room picks the map and the mode, then Start.
+
+  You see your friends fly with their names over them, and the order on the
+  left. You cannot bump into each other. Slow time and restarting are off in a
+  race with friends, and the menu does not stop the race. Medals and best
+  times count as usual. When the player who made the room leaves, it closes.
+
+  Good to know: the PCs connect directly, so players in a room can find out
+  each other's internet address. Only play with people you know. Two free
+  public services help the PCs find each other: PeerJS (it sees the room code)
+  and an address server from Google. Neither gets your name or the flying.
 
 
 COURSES AND MEDALS
@@ -58,10 +99,10 @@ COURSES AND MEDALS
                     TIME                      SCORE
                     Gold   Silver  Bronze     Gold    Silver  Bronze
   1 Cloud Gardens   1:03   1:18    2:30       27000   16500   3000
-  2 Red Canyon      1:08   1:26    3:10       24000   18000   3500
-  3 Neon City       1:15   1:32    2:48       27000   20500   5500
-  4 Frost Caverns   1:07   1:25    3:00       31500   23000   5000
-  5 Storm Spire     1:36   1:58    3:55       28500   24000   4500
+  2 Red Canyon      1:08   1:26    3:10       27500   18000   3500
+  3 Neon City       1:15   1:32    2:48       30000   20500   5500
+  4 Frost Caverns   1:07   1:25    3:00       35000   23000   5000
+  5 Storm Spire     1:36   1:58    3:55       33000   24000   4500
 
   Every course has one risky shortcut. The way in is marked by a ring that
   looks different from the others.
@@ -87,5 +128,9 @@ IF SOMETHING IS WRONG
   Still choppy, and  Windows Settings > System > Display > Graphics settings:
   you have two       add Chrome and set it to High performance.
   graphics chips?
+  Friends cannot     Check the code and that all of you have the same version.
+  join?              "The networks would not connect": some school, work and
+                     mobile networks block direct connections. Let another
+                     player make the room, or try another network.
   Stopped working?   Close both windows and double-click play.bat again.
                      Your medals and times are kept.

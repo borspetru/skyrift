@@ -13,6 +13,7 @@ import { SaveStore } from '../save/SaveStore.js';
 import { UI } from '../ui/UI.js';
 import { Tutorial } from '../ui/Tutorial.js';
 import { AudioEngine } from '../audio/AudioEngine.js';
+import { Online } from '../net/Online.js';
 
 const IDLE_INPUT = Object.freeze({ steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 });
 const ATTRACT_SPEED = 24;
@@ -52,11 +53,13 @@ export class Game {
     this.prev = makeView();
     this.curr = makeView();
     this.view = makeView();
+    this.trick = { id: null, time: 0, duration: 0, dir: 1 }; // as drawn
     this.accumulator = 0;
     this.time = 0;
     this.course = null;
     this.session = null;
     this.tutorial = null;
+    this.online = new Online(this);
     this.last = { courseId: COURSE_IDS[0], mode: 'time' };
     this.loadToken = 0;
     this.frame = this.frame.bind(this);
@@ -72,7 +75,10 @@ export class Game {
     bus.on('cmd:resume', () => this.resume());
     bus.on('cmd:menu', (data) => this.toMenu(data?.screen ?? 'title'));
     bus.on('input:pause', () => { if (this.state === 'playing') this.pause(); });
-    bus.on('input:restart', () => { if (this.state === 'playing') this.restart(); });
+    bus.on('input:restart', () => {
+      if (this.state !== 'playing') return;
+      if (this.online.racing) this.ui.toast('No restarts in a race with friends'); else this.restart();
+    });
     bus.on('input:respawn', () => { if (this.state === 'playing') this.session.respawn(); });
     bus.on('input:camera', () => {
       if (this.state !== 'playing') return;
@@ -87,6 +93,9 @@ export class Game {
       this.renderer.fx.burst('debris', e.pos, e.normal);
     });
     bus.on('run:nearmiss', () => this.input.rumble(0.15, 0.6, 110));
+    bus.on('trick:start', () => this.input.rumble(0.1, 0.35, 160));
+    bus.on('trick:land', () => this.input.rumble(0.55, 0.45, 170));
+    bus.on('focus:on', () => this.input.rumble(0.3, 0.1, 240));
     bus.on('flight:boost', ({ on }) => { if (on) { this.cameraRig.shake(0.25); this.input.rumble(0.35, 0.5, 220); } });
     bus.on('run:finish', ({ result }) => this.#finish(result));
     bus.on('settings:change', () => this.renderer.applySettings());
@@ -122,21 +131,20 @@ export class Game {
     old?.dispose();
     const course = await loadCourse(id, {
       assets: this.assets, materials: this.renderer.materials, fx: this.renderer.fx, quality: this.save.settings,
-      onProgress: (p) => this.ui.setProgress(from + p * (0.9 - from), 'Shaping the sky'),
+      onProgress: (p) => this.ui.setProgress(from + p * (0.75 - from), 'Shaping the sky'), cancelled: () => token !== this.loadToken,
     });
-    if (token !== this.loadToken) { course.dispose(); return false; }
+    if (!course) return false;
     this.course = course;
     this.renderer.setCourse(course);
     this.cameraRig.setCollision(course.collision);
     this.audio.setCourse(id);
     this.#buildAttractPath(course.def);
-    this.ui.setProgress(0.92, 'Warming up the light');
-    await this.renderer.warmUp();
-    this.ui.setProgress(1, 'Ready');
+    await this.renderer.warmUp((p) => this.ui.setProgress(0.75 + p * 0.24, 'Warming up the light'));
     return token === this.loadToken;
   }
 
-  async play(courseId, mode, { tutorial = false } = {}) {
+  /** `round`: a round in an online room. It begins when the host says so. */
+  async play(courseId, mode, { tutorial = false, round = null } = {}) {
     if (this.state === 'loading') return;
     this.last = { courseId, mode };
     this.state = 'loading';
@@ -148,14 +156,28 @@ export class Game {
       this.fail(err);
       return;
     }
-    const first = tutorial || (!this.save.tutorialDone && courseId === COURSE_IDS[0]);
+    const online = round !== null;
+    const first = !online && (tutorial || (!this.save.tutorialDone && courseId === COURSE_IDS[0]));
     this.session = new Session({
       bus: this.bus, course: this.course, flight: this.flight,
-      mode: first ? 'practice' : mode, save: this.save, getSettings: this.getSettings,
+      mode: first ? 'practice' : mode, save: this.save, getSettings: this.getSettings, online,
     });
     this.tutorial = first ? new Tutorial({ bus: this.bus, ui: this.ui }) : null;
-    this.#begin();
+    // Behind the loading screen the first view and the HUD are drawn already. The countdown starts once that runs smoothly.
+    this.#syncViews();
+    this.pilot.setFirstPerson(this.cameraRig.mode === 'first');
+    this.ui.setProgress(1, 'Ready');
+    this.ui.prepareReveal();
+    this.ui.hud.update(this.session.hud, this.renderer.camera, 0);
+    const { session } = this;
+    await this.renderer.settled();
+    if (this.state !== 'loading' || this.session !== session) return;
+    if (!online) this.#begin();
+    else { this.ui.setProgress(1, 'Waiting for the others'); this.online.loaded(round); }
   }
+
+  /** The host has given the start. */
+  beginOnline() { if (this.state === 'loading' && this.session?.online) this.#begin(); }
 
   #begin() {
     this.session.restart();
@@ -163,14 +185,14 @@ export class Game {
     this.accumulator = 0;
     this.#syncViews();
     this.pilot.setFirstPerson(this.cameraRig.mode === 'first');
-    this.ui.hide();
+    this.ui.hide({ reveal: this.state === 'loading' });
     this.input.setContext('game');
     this.audio.setPaused(false);
     this.state = 'playing';
     this.bus.emit('run:start', { courseId: this.course.def.id, mode: this.session.mode });
   }
 
-  restart() { if (this.session) this.#begin(); }
+  restart() { if (this.session && !this.session.online) this.#begin(); }
 
   next() {
     const i = COURSE_IDS.indexOf(this.last.courseId);
@@ -182,12 +204,13 @@ export class Game {
   pause() {
     this.state = 'paused';
     this.input.setContext('menu');
-    this.audio.setPaused(true);
+    this.audio.setPaused(!this.online.racing);
     this.ui.show('pause', { ...this.last });
   }
 
   resume() {
     if (this.state !== 'paused') return;
+    this.session.releaseButtons();
     this.ui.hide();
     this.input.setContext('game');
     this.audio.setPaused(false);
@@ -197,10 +220,10 @@ export class Game {
   #finish(result) {
     this.state = 'results';
     this.input.setContext('menu');
-    this.ui.show('results', { result });
+    if (this.online.racing) this.online.finished(result); else this.ui.show('results', { result });
   }
 
-  toMenu(screen) {
+  toMenu(screen, data = {}) {
     this.session = null;
     this.tutorial = null;
     this.state = 'title';
@@ -210,7 +233,7 @@ export class Game {
     this.input.setContext('menu');
     this.audio.setPaused(false);
     this.audio.setCourse('menu');
-    this.ui.show(screen, {});
+    this.ui.show(screen, data);
   }
 
   fail(err) {
@@ -285,11 +308,16 @@ export class Game {
     if (!course || !this.pilot) return;
 
     const running = this.state === 'playing' && session;
-    if (running || (this.state === 'results' && session)) { // after the finish the session glides on by itself
-      this.accumulator += dt;
+    // Slow time: the world, and everything that moves with it, gets less time than the player. The steps stay the same.
+    const slow = session && this.state !== 'paused' ? session.slowTime(dt, running ? this.input.state : null) : 1;
+    const worldDt = dt * slow;
+    // A race with friends goes on behind the pause menu: hands off the controls, but no standing still.
+    const flying = running || (this.state === 'paused' && this.online.racing);
+    if (flying || (this.state === 'results' && session)) { // after the finish the session glides on by itself
+      this.accumulator += worldDt;
       while (this.accumulator >= FIXED_DT) {
         copyView(this.curr, this.prev);
-        session.step(FIXED_DT, this.input.state);
+        session.step(FIXED_DT, running ? this.input.state : IDLE_INPUT);
         this.flight.copyState(this.curr);
         this.accumulator -= FIXED_DT;
       }
@@ -298,24 +326,32 @@ export class Game {
       this.#attract(dt);
     }
 
-    const frozen = this.state === 'paused';
-    const animDt = frozen ? 0 : dt;
+    const frozen = this.state === 'paused' && !flying;
+    const animDt = frozen ? 0 : worldDt;
     this.time += animDt;
     const input = running ? this.input.state : IDLE_INPUT;
+    const trick = session ? session.tricks.sample(FIXED_DT - this.accumulator, this.trick) : null;
+    this.pilot.setTrick?.(trick);
+    this.cameraRig.setTrick?.(trick);
     this.pilot.update(animDt, this.view);
     this.cameraRig.update(animDt, this.view, input);
     course.update(animDt, session ? session.t : this.time, this.renderer.camera);
     this.#updateGhost(session);
-    this.audio.update(dt, this.view);
+    this.online.update(dt);
+    const slowed = session?.focus.amount ?? 0;
+    this.audio.setSlow(slowed);
+    this.audio.update(dt, this.view, worldDt);
     if (running) {
       this.tutorial?.update(dt, this.view, this.input.state);
       this.ui.update(session.hud, this.renderer.camera, dt);
+      this.online.updateHud(dt);
     }
+    this.renderer.post.setSlow(slowed);
     this.renderer.render(animDt, this.view);
   }
 
   #updateGhost(session) {
-    const pose = session?.mode !== 'practice' ? session?.ghost?.sample(session.t) : null;
+    const pose = session?.mode !== 'practice' && !session?.online ? session?.ghost?.sample(session.t) : null;
     this.ghost.setVisible(!!pose);
     if (pose) this.ghost.setPose(pose.pos, pose.quat, pose.tuck);
   }

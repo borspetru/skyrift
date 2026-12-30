@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { SaveStore } from '../src/save/SaveStore.js';
 import { decodeGhost, encodeGhost } from '../src/save/ghostCodec.js';
 import { defaultSettings, PRESETS } from '../src/save/settingsSchema.js';
+import { ACTIONS, bind, canBindKey, canBindPad, cleanBindings, defaultBindings } from '../src/flight/bindings.js';
 import { SUITS, TRAILS } from '../src/save/catalog.js';
 import { COURSE_IDS } from '../src/core/constants.js';
 
@@ -186,4 +187,51 @@ test('full storage keeps progress and gives up ghosts first', () => {
   tiny.submit(run({ medal: 'bronze' }), makeGhost(10));
   assert.equal(tiny.getBest('cloud-gardens', 'time').time, 60);
   assert.equal(tiny.persistent, false);
+});
+
+test('settings are tried out first and only kept when confirmed', () => {
+  const store = new FakeStorage(), s = new SaveStore(store), saved = () => new SaveStore(store).settings;
+  assert.deepEqual(s.unsaved, []);
+  s.previewSetting('music', 0.2); s.previewSetting('preset', 'low');
+  assert.equal(s.settings.music, 0.2); assert.equal(s.settings.ao, false);
+  assert.ok(s.unsaved.includes('music') && s.unsaved.includes('ao') && s.unsaved.includes('preset'));
+  // Saving something else in the meantime must not smuggle them in.
+  s.setLast('cloud-gardens', 'score'); s.submit(run({ medal: 'bronze' })); s.tutorialDone = true;
+  assert.deepEqual(saved(), defaultSettings()); assert.equal(new SaveStore(store).tutorialDone, true);
+  assert.ok(s.undoSettings().includes('ao')); assert.deepEqual(s.settings, defaultSettings()); assert.deepEqual(s.unsaved, []);
+  s.previewSetting('music', 0.2); s.previewSetting('music', defaultSettings().music); assert.deepEqual(s.unsaved, [], 'changed and put back');
+  s.previewSetting('music', 0.2); s.keepSettings(); assert.deepEqual(s.unsaved, []); assert.equal(saved().music, 0.2);
+  s.previewDefaults(); assert.equal(saved().music, 0.2); s.undoSettings(); assert.equal(s.settings.music, 0.2);
+});
+
+test('buttons: kept over a reload, old saves get the defaults, reset puts them back', () => {
+  const store = new FakeStorage(), s = new SaveStore(store);
+  const { bindings, swapped } = bind(s.settings.bindings, 'pad', 'backflip', 1);
+  assert.equal(swapped, 'twist'); assert.deepEqual([bindings.pad.backflip, bindings.pad.twist], [1, 0]);
+  assert.equal(s.setSetting('bindings', bindings), true); assert.equal(s.setSetting('bindings', structuredClone(bindings)), false, 'the same again');
+  assert.deepEqual(new SaveStore(store).settings.bindings, bindings);
+  s.resetSettings(); assert.deepEqual(new SaveStore(store).settings.bindings, defaultBindings());
+  const old = JSON.parse(store.getItem('skyrift.save')); delete old.settings.bindings; old.settings.music = 0.3;
+  store.setItem('skyrift.save', JSON.stringify(old));
+  const again = new SaveStore(store).settings; assert.deepEqual(again.bindings, defaultBindings()); assert.equal(again.music, 0.3);
+});
+
+test('buttons: damaged values are repaired one by one, and every action always has its own button', () => {
+  const legal = (b) => {
+    for (const [device, ok] of [['pad', canBindPad], ['keys', canBindKey]]) {
+      const ids = ACTIONS.filter((a) => device === 'keys' || a.pad !== null).map((a) => a.id), values = ids.map((id) => b[device][id]);
+      assert.deepEqual(Object.keys(b[device]), ids); assert.ok(values.every(ok), JSON.stringify(values)); assert.equal(new Set(values).size, ids.length);
+    }
+  };
+  for (const bad of [null, 7, [], { pad: 'x' }, { pad: { backflip: 9, twist: 99, focus: '5' }, keys: { left: 'Escape', right: 'ControlLeft', tuck: null } }]) assert.deepEqual(cleanBindings(bad), defaultBindings());
+  // Moved to a default of something else, whose own entry is missing or doubled.
+  const odd = cleanBindings({ pad: { backflip: 1, focus: 10, tuck: 10 }, keys: { left: 'KeyW', noseDown: 'KeyW', extra: 'KeyP' } });
+  legal(odd); assert.equal(odd.pad.backflip, 1); assert.equal(odd.pad.focus, 10); assert.deepEqual([odd.keys.noseDown, odd.keys.left], ['KeyW', 'KeyA'], 'the first one keeps a doubled key');
+  let b = defaultBindings(), seed = 7;
+  const next = (n) => (seed = (seed * 48271) % 2147483647) % n, keys = ['KeyA', 'KeyW', 'Space', 'KeyP', 'ShiftRight', 'ArrowUp', 'Digit4', 'Tab'];
+  for (let i = 0; i < 500; i++) {
+    const pad = i % 2, before = b;
+    b = bind(b, pad ? 'pad' : 'keys', ACTIONS[next(ACTIONS.length)].id, pad ? next(17) : keys[next(keys.length)]).bindings;
+    legal(b); assert.notEqual(b, before); assert.deepEqual(cleanBindings(b), b);
+  }
 });

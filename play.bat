@@ -31,15 +31,20 @@ set "npm_config_cache=%~dp0.cache\npm"
 set "TMP=%~dp0.cache\tmp"
 set "TEMP=%~dp0.cache\tmp"
 
-if exist "dist\index.html" goto play
+rem 0: ready to play, 1: new or changed, 2: something has to be downloaded first.
+node tools\fresh.mjs
+if errorlevel 2 goto install
+if errorlevel 1 goto build
+goto play
 
-if not exist "node_modules\vite" (
-  echo.
-  echo  First run: installing what the game needs. This takes a minute or two...
-  echo.
-  call npm ci
-  if errorlevel 1 goto failed
-)
+:install
+echo.
+echo  Installing what the game needs. This takes a minute or two...
+echo.
+call npm ci
+if errorlevel 1 goto failed
+
+:build
 echo.
 echo  Preparing the game...
 echo.
@@ -52,6 +57,13 @@ if errorlevel 1 pause
 exit /b
 
 :failed
+if exist "dist\index.html" (
+  echo.
+  echo  The update didn't finish, so this starts the version you had before.
+  echo  Check your internet connection and start the game again later.
+  echo.
+  goto play
+)
 echo.
 echo  Setup didn't finish. Check your internet connection and free disk space,
 echo  then double-click play.bat again. The messages above say what went wrong.

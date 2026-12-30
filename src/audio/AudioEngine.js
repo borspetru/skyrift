@@ -12,6 +12,7 @@ const PUMP_MS = 60;
 const BLOCKED_AFTER = 2.5;       // seconds without sound before the hint appears
 const OPEN = 18000, MUFFLED = 650;
 const MENU_WIND = 0.32;
+const SLOW_MUSIC = 900, SLOW_WIND = 420; // how far slow time closes the filters, in Hz
 
 // Ears judge loudness by ratio, so sliders follow a curve instead of a straight line.
 const taper = (v) => clamp01(v ?? 1) ** 1.6;
@@ -47,6 +48,7 @@ export class AudioEngine {
     this.blocked = false;
     this.applied = {};
     this.view = null;
+    this.slow = 0;
     this.weatherNow = { kind: null, amount: 1 };
     this.#wire();
     if (context) this.#build(context);
@@ -115,7 +117,9 @@ export class AudioEngine {
     this.master = gainNode(ctx, 0, limiter);
     this.musicOut = gainNode(ctx, 0, this.master);
     this.musicDuck = gainNode(ctx, 1, this.musicOut);
-    this.musicTone = filterNode(ctx, 'lowpass', OPEN, 0.3, this.musicDuck);
+    // Slow time has filters of its own, so it does not fight with a crash or a pause over the same knob.
+    this.musicSlow = filterNode(ctx, 'lowpass', OPEN, 0.3, this.musicDuck);
+    this.musicTone = filterNode(ctx, 'lowpass', OPEN, 0.3, this.musicSlow);
     this.sfxOut = gainNode(ctx, 0, this.master);
     this.world = gainNode(ctx, 1, this.sfxOut);
     this.uiOut = gainNode(ctx, 1, this.sfxOut);
@@ -127,7 +131,8 @@ export class AudioEngine {
       c.connect(gainNode(ctx, level, to));
       return c;
     };
-    this.windDuck = gainNode(ctx, 1, this.world);
+    this.windSlow = filterNode(ctx, 'lowpass', OPEN, 0.3, this.world);
+    this.windDuck = gainNode(ctx, 1, this.windSlow);
     this.wind = new Wind(ctx, gainNode(ctx, 0.95, this.windDuck), noises);
     this.weather = new Weather(ctx, this.windDuck, noises);
     const echo = hall(this.sfxOut, 1.8, 0.5, 17);
@@ -140,6 +145,7 @@ export class AudioEngine {
     this.#applyVolumes(0.01);
     this.#applyCourse();
     this.#applyDuck(0.01);
+    this.#applySlow();
   }
 
   #applyVolumes(time = 0.05) {
@@ -159,6 +165,19 @@ export class AudioEngine {
     this.musicDuck.gain.setTargetAtTime(this.paused ? 0.45 : 1, now, time);
     this.musicTone.frequency.setTargetAtTime(this.paused ? MUFFLED : OPEN, now, time);
     this.world.gain.setTargetAtTime(this.paused ? 0 : 1, now, Math.min(time, 0.08));
+  }
+
+  /** Slow time, 0..1: wind and music sound as if through water. Pitch falls by ear, so the filter moves by ratio. */
+  setSlow(k) {
+    if (Math.abs(k - this.slow) < 0.02 && (k === this.slow || (k > 0 && k < 1))) return;
+    this.slow = k;
+    if (this.ctx) this.#applySlow();
+  }
+
+  #applySlow() {
+    const now = this.ctx.currentTime, k = this.slow;
+    this.musicSlow.frequency.setTargetAtTime(OPEN * (SLOW_MUSIC / OPEN) ** k, now, 0.04);
+    this.windSlow.frequency.setTargetAtTime(OPEN * (SLOW_WIND / OPEN) ** k, now, 0.04);
   }
 
   #applyCourse() {
@@ -189,6 +208,13 @@ export class AudioEngine {
     on('flight:stall', (e) => { if (e.on) this.sfx.stall(); });
     on('run:ring', (e) => this.sfx.ring(e.index ?? 0, e.total ?? 1, e.type));
     on('run:nearmiss', (e) => this.sfx.nearMiss(e.distance));
+    on('trick:start', (e) => this.sfx.trick(e.id, e.dir, e.duration));
+    on('trick:land', (e) => this.sfx.trickLand(e.id));
+    on('trick:cancel', () => this.sfx.trickStop());
+    on('trick:denied', () => this.sfx.play('denied'));
+    on('focus:on', () => this.sfx.slowTime(true));
+    on('focus:off', () => this.sfx.slowTime(false));
+    on('focus:empty', () => this.sfx.play('denied'));
     on('course:cue', (e) => this.cues.add(e, this.view));
     on('run:respawn', () => { this.cues.clear(); this.sfx.respawn(); this.#applyDuck(0.25); });
     on('run:crash', (e) => {
@@ -240,14 +266,14 @@ export class AudioEngine {
     if (this.running) this.music.schedule(this.ctx.currentTime + LOOKAHEAD);
   }
 
-  /** Call every frame, in menus too. */
-  update(dt, view) {
+  /** Call every frame, in menus too. `worldDt` is less than `dt` in slow time: warnings must not come before what they warn of. */
+  update(dt, view, worldDt = dt) {
     if (!this.offline) this.#watch(dt);
     if (!this.ctx) return;
     this.view = view ?? null;
     if (view) this.wind.update(dt, view, this.inRun ? 1 : MENU_WIND);
     this.weather.update(view, this.inRun ? 1 : 0.5);
-    if (!this.paused) this.cues.update(dt, view);
+    if (!this.paused) this.cues.update(worldDt, view);
 
     // Music leans in quickly and relaxes slowly.
     let target = 0.35;

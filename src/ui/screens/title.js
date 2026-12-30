@@ -12,6 +12,7 @@ export function title(ui) {
         logo(),
         h('nav.menu', null,
           menuItem(ui, { key: 'play', label: 'Play', main: true, onconfirm: () => ui.open(save.tutorialDone ? 'courses' : 'welcome') }),
+          menuItem(ui, { key: 'online', label: 'Play online', onconfirm: go('online') }),
           menuItem(ui, { key: 'customise', label: 'Customise', onconfirm: go('customise') }),
           menuItem(ui, { key: 'settings', label: 'Settings', onconfirm: go('settings') }),
           menuItem(ui, { key: 'howto', label: 'How to play', onconfirm: go('howto') }),

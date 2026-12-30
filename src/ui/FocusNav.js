@@ -19,6 +19,8 @@ export class FocusNav {
     this.sound = sound;
     this.root = null;
     this.el = null;
+    /** True while something else has the player's attention: the focus stays where it is. */
+    this.locked = false;
     this.pointer = { x: -1, y: -1 };
     this.onMove = this.onMove.bind(this);
     this.onClick = this.onClick.bind(this);
@@ -31,6 +33,7 @@ export class FocusNav {
     }
     this.root = root;
     this.el = null;
+    this.locked = false;
     if (!root) return;
     root.addEventListener('pointermove', this.onMove);
     root.addEventListener('click', this.onClick);
@@ -61,7 +64,7 @@ export class FocusNav {
     const first = this.pointer.x < 0;
     this.pointer.x = e.clientX; this.pointer.y = e.clientY;
     const el = e.target.closest?.('[data-focus]');
-    if (el && !first) this.focus(el);
+    if (el && !first && !this.locked) this.focus(el);
   }
 
   onClick(e) {
@@ -73,12 +76,12 @@ export class FocusNav {
 
   confirm() {
     const nav = this.el?.nav;
-    if (!nav) return;
+    if (!nav || this.locked) return;
     if (nav.confirm) nav.confirm();
   }
 
   move(dir) {
-    if (!DIRS[dir]) return;
+    if (!DIRS[dir] || this.locked) return;
     if (!this.el || !this.root?.contains(this.el)) { this.focus(this.all()[0]); return; }
     if (this.el.nav.adjust?.(dir)) return;
     const next = this.find(dir);

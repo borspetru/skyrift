@@ -1,3 +1,5 @@
+import { cleanBindings, defaultBindings } from '../flight/bindings.js';
+
 /** Every setting: type, limits and default. Used for validation and to build the settings screen. */
 const bool = (def) => ({ type: 'bool', def });
 const range = (min, max, step, def) => ({ type: 'range', min, max, step, def });
@@ -27,7 +29,9 @@ export const SETTINGS_SCHEMA = {
   antialias: bool(d.antialias),
   autoResolution: bool(true),
   maxRenderScale: range(0.5, 1, 0.05, d.maxRenderScale),
-  /** What holding LT (or Shift) does: 'speed' folds the wings, 'turn' opens them and folded is the normal state. */
+  /** Which button and key does what: see flight/bindings.js. Always replaced as a whole. */
+  bindings: { type: 'bindings', def: defaultBindings() },
+  /** What holding the tuck button does: 'speed' folds the wings, 'turn' opens them and folded is the normal state. */
   ltMode: { type: 'enum', values: ['speed', 'turn'], def: 'speed' },
   sensitivity: range(0.4, 2, 0.1, 1),
   invertY: bool(false),
@@ -41,12 +45,16 @@ export const SETTINGS_SCHEMA = {
 };
 
 export const defaultSettings = () =>
-  Object.fromEntries(Object.entries(SETTINGS_SCHEMA).map(([k, s]) => [k, s.def]));
+  Object.fromEntries(Object.entries(SETTINGS_SCHEMA).map(([k, s]) => [k, s.type === 'bindings' ? defaultBindings() : s.def]));
+
+/** Settings are plain values, except the bindings. */
+export const sameSetting = (a, b) => a === b || (typeof a === 'object' && JSON.stringify(a) === JSON.stringify(b));
 
 /** Returns a legal value for `key`, or `fallback` when `value` cannot be used. */
 export function cleanSetting(key, value, fallback = SETTINGS_SCHEMA[key]?.def) {
   const s = SETTINGS_SCHEMA[key];
   if (!s) return undefined;
+  if (s.type === 'bindings') return cleanBindings(value);
   if (s.type === 'bool') return typeof value === 'boolean' ? value : fallback;
   if (s.type === 'enum') return s.values.includes(value) ? value : fallback;
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;

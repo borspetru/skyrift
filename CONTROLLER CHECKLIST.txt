@@ -18,11 +18,19 @@ FLYING
   [ ] Small stick movements give gentle turns; full movement turns hard.
   [ ] LT tucks. A half-pressed LT tucks halfway. RT does nothing.
   [ ] Flying through a ring gives you a burst of speed by itself.
-  [ ] Settings > Controls > Holding LT or Shift > Turn hard: you fly fast
+  [ ] Settings > Controls > Holding the tuck button > Turn hard: you fly fast
       all the time, and holding LT lets you turn hard.
   [ ] The right stick looks around, and the view swings back when released.
   [ ] Y changes camera, X goes back to a checkpoint, View restarts,
       Menu pauses.
+
+TRICKS AND SLOW TIME
+  [ ] Dive, pull up hard and press A when "Backflip" shows: a full flip.
+  [ ] Turn hard and press B when "Twist" shows: one spin, still turning.
+  [ ] RB slows the world down, RB again stops it.
+  [ ] You can reach all three buttons without letting go of the stick.
+  [ ] Settings > Buttons: give Twist another button, press X to confirm, close
+      the game and start it again. Your choice is still there.
 
 RUMBLE
   [ ] Light buzz at each ring, short tap on a near miss, strong thump on a crash.
@@ -36,6 +44,13 @@ MENUS
   [ ] Full screen can be switched on with the controller. If the browser
       refuses, use F11 on the keyboard.
 
+ONLINE (needs a friend on another PC)
+  [ ] Play online > Your name: type a name with the stick and A.
+  [ ] Create a room, and a friend joins with the code. Then the other way round.
+  [ ] You both start together and see each other fly smoothly.
+  [ ] After the finish both of you see the same order. "Fly again" works.
+
 SOUND (nobody has listened to it yet)
   [ ] Wind gets louder with speed without drowning out the music.
   [ ] Rings, boosts, near misses and crashes are easy to tell apart.
+  [ ] Tricks whoosh. Slow time muffles the wind and the music.

@@ -1,7 +1,10 @@
 import { h, svg } from '../dom.js';
-import { SETTINGS_SCHEMA, defaultSettings } from '../../save/settingsSchema.js';
+import { SETTINGS_SCHEMA, sameSetting } from '../../save/settingsSchema.js';
+import { checkIcon } from '../art.js';
 import { focusable } from '../FocusNav.js';
-import { footer, tabBar } from './parts.js';
+import { glyph } from '../glyphs.js';
+import { buttonRows } from './buttons.js';
+import { footer, menuItem, tabBar } from './parts.js';
 
 const percent = (v) => `${Math.round(v * 100)}%`;
 const levels = (...names) => (v) => names[v];
@@ -23,7 +26,7 @@ const TEXT = {
   autoResolution: ['Automatic resolution', 'Lowers sharpness for a moment instead of dropping frames.'],
   maxRenderScale: ['Render resolution', 'The sharpest the picture may get. Lower is faster.', percent],
   showFps: ['Show frame rate', 'A small frame counter in the corner while you fly.'],
-  ltMode: ['Holding LT or Shift', 'Speed up: fly normally and hold to go faster. Turn hard: always fly fast and hold to turn.', (v) => ({ speed: 'Speed up', turn: 'Turn hard' })[v]],
+  ltMode: ['Holding the tuck button', 'Speed up: fly normally and hold to go faster. Turn hard: always fly fast and hold to turn.', (v) => ({ speed: 'Speed up', turn: 'Turn hard' })[v]],
   sensitivity: ['Steering sensitivity', 'How strongly the glider answers the stick, mouse and keys.', (v) => `${v.toFixed(1)}\u00d7`],
   invertY: ['Invert up and down', 'Swaps which way lifts the nose.'],
   mouseSteer: ['Steer with the mouse', 'Turn off to steer with the keyboard only.'],
@@ -38,10 +41,14 @@ const TEXT = {
 const TABS = [
   { id: 'graphics', label: 'Graphics', keys: ['preset', 'shadows', 'ao', 'reflections', 'volumetrics', 'motionBlur', 'motionBlurStrength', 'bloom', 'sss', 'particles', 'antialias', 'autoResolution', 'maxRenderScale', 'showFps'] },
   { id: 'controls', label: 'Controls', keys: ['ltMode', 'sensitivity', 'invertY', 'mouseSteer', 'rumble'] },
+  { id: 'buttons', label: 'Buttons', keys: [] },
   { id: 'audio', label: 'Audio', keys: ['master', 'music', 'sfx'] },
   { id: 'accessibility', label: 'Accessibility', keys: ['cameraShake', 'motionBlur', 'motionBlurStrength', 'rumble', 'sensitivity'] },
 ];
 
+const SAVED_MS = 2600;
+
+/** Every change takes effect at once, so it can be tried, but only the confirm button keeps it. */
 export function settings(ui) {
   const { bus, save } = ui;
   const list = h('div.rows');
@@ -51,20 +58,80 @@ export function settings(ui) {
   const hintMore = () => list.classList.toggle('has-more', list.scrollTop + list.clientHeight < list.scrollHeight - 4);
   list.addEventListener('scroll', hintMore);
 
-  const refresh = () => rows.forEach((r) => r.show(save.settings[r.key]));
+  /** The line under the list. News is something that just happened, rather than what a row is for. */
+  const say = (news, ...content) => {
+    help.replaceChildren(...content);
+    help.classList.toggle('is-news', news);
+  };
+
+  const refresh = () => {
+    rows.forEach((r) => r.show(save.settings[r.key]));
+    showApply();
+  };
+  const changed = (keys) => keys.forEach((key) => bus.emit('settings:change', { key, value: save.settings[key] }));
   const set = (key, value) => {
-    if (!save.setSetting(key, value)) return false;
+    if (!save.previewSetting(key, value)) return false;
     refresh();
-    bus.emit('settings:change', { key, value: save.settings[key] });
+    changed([key]);
     ui.sound('adjust', SETTINGS_SCHEMA[key].type === 'range' ? value / SETTINGS_SCHEMA[key].max : 0.5);
     return true;
   };
+
+  // ---- confirming ----
+
+  let savedTimer = 0;
+  const applyLabel = h('span');
+  const applyButton = focusable(h('button.apply', { type: 'button', tabindex: '-1' }, glyph('apply'), svg(checkIcon), applyLabel), {
+    key: 'apply', focus: () => say(false, 'You can try everything first. Only what you confirm is kept.'), confirm: () => apply(),
+  });
+  function showApply(justSaved = false) {
+    clearTimeout(savedTimer);
+    applyButton.classList.toggle('is-ready', save.unsaved.length > 0);
+    applyButton.classList.toggle('is-saved', justSaved);
+    applyLabel.textContent = justSaved ? 'Settings saved' : 'Confirm changes';
+    if (justSaved) savedTimer = setTimeout(showApply, SAVED_MS);
+  }
+  const savedNote = () => (save.persistent ? 'Settings saved' : 'Kept until you close the game');
+  function apply() {
+    if (question || buttons.listening) return;
+    if (!save.unsaved.length) { ui.sound('move'); say(true, 'Nothing to confirm: no setting has changed.'); return; }
+    save.keepSettings();
+    ui.sound('confirm');
+    showApply(true);
+    applyLabel.textContent = savedNote();
+  }
+  function undo() { changed(save.undoSettings()); }
+
+  const layer = h('div.ask');
+  let question = null;
+  function ask() {
+    question = { from: ui.nav.el };
+    layer.replaceChildren(h('div.notice', { role: 'alertdialog', 'aria-label': 'Save your changes?' },
+      h('h2.head', null, 'Save your changes?'),
+      h('p.lead', null, 'You changed your settings but have not confirmed them yet.'),
+      h('nav.menu', null,
+        menuItem(ui, { key: 'save', label: 'Save changes', main: true, onconfirm: () => { save.keepSettings(); ui.goBack(); ui.toast(savedNote()); } }),
+        menuItem(ui, { key: 'undo', label: 'Undo changes', onconfirm: () => { undo(); ui.goBack(); } })),
+      footer({ action: 'confirm', label: 'Choose' }, { action: 'back', label: 'Back to the settings', onclick: () => ui.back() })));
+    layer.classList.add('is-on');
+    ui.nav.setRoot(layer);
+    ui.nav.focus(ui.nav.byKey('save'), { silent: true });
+  }
+  function unask() {
+    const { from } = question;
+    question = null;
+    layer.classList.remove('is-on');
+    layer.replaceChildren();
+    ui.nav.setRoot(el);
+    from?.classList.remove('is-focus');
+    ui.nav.focus(from, { silent: true });
+  }
 
   function row(key) {
     const s = SETTINGS_SCHEMA[key];
     const [label, about, format] = TEXT[key];
     const value = h('span.row-value');
-    const on = { focus: () => { help.textContent = about; } };
+    const on = { focus: () => say(false, about) };
     let control, show, step;
 
     if (s.type === 'bool') {
@@ -124,11 +191,11 @@ export function settings(ui) {
       const note = on ? 'Press F11 for full screen' : 'Press F11 to leave full screen';
       ui.sound('denied');
       ui.toast(note);
-      if (ui.nav.el === el) help.textContent = `${note}. The browser only accepts it from the keyboard.`;
+      if (ui.nav.el === el) say(true, `${note}. The browser only accepts it from the keyboard.`);
     };
     const el = focusable(h('div.row', { role: 'group', 'aria-label': 'Full screen' }, h('span.row-label', null, 'Full screen'), control, value), {
       key: 'fullscreen',
-      focus: () => { help.textContent = about; },
+      focus: () => say(false, about),
       confirm: flip,
       adjust: (dir) => { if (dir !== 'left' && dir !== 'right') return false; flip(); return true; },
     });
@@ -138,48 +205,67 @@ export function settings(ui) {
   }
 
   function resetRow() {
-    const label = h('span.row-label', null, 'Reset all settings');
-    let armed = false;
-    const el = h('div.row.row-reset', null, label);
-    return focusable(el, {
+    return focusable(h('div.row.row-reset', null, h('span.row-label', null, 'Reset all settings')), {
       key: 'reset',
-      focus: () => { armed = false; label.textContent = 'Reset all settings'; help.textContent = 'Puts every setting back to how it was. Your medals and times are safe.'; },
+      focus: () => say(false, 'Puts every setting and button back to how it was at the start. Your medals and times are safe.'),
       confirm: () => {
-        if (!armed) { armed = true; label.textContent = 'Press again to reset'; ui.sound('move'); return; }
         const before = { ...save.settings };
-        save.resetSettings();
-        for (const [k, v] of Object.entries(defaultSettings())) if (before[k] !== v) bus.emit('settings:change', { key: k, value: v });
-        armed = false;
-        label.textContent = 'All settings reset';
-        ui.sound('confirm');
+        save.previewDefaults();
+        const back = Object.keys(before).filter((k) => !sameSetting(before[k], save.settings[k]));
+        changed(back);
         refresh();
+        ui.sound(back.length ? 'confirm' : 'move');
+        say(true, !back.length ? 'Everything is already as it was at the start.' : save.unsaved.length ? 'Everything is back to the start. Confirm to keep it that way.' : 'Everything is back to the start.');
       },
     });
   }
 
+  // ---- layout ----
+
+  const prompts = h('div');
+  const foot = h('div.foot', null, applyButton, prompts);
+  let tab = 'graphics';
+  function showFooter() {
+    prompts.replaceChildren(buttons.listening
+      ? footer({ action: 'pause', label: 'Cancel', onclick: () => buttons.cancel() })
+      : footer(tab === 'buttons' ? { action: 'confirm', label: 'Change button' } : { action: 'adjust', label: 'Change' }, { action: 'back', label: 'Back', onclick: () => ui.back() }));
+  }
+  const buttons = buttonRows(ui, { set, say, onlisten: (on) => { list.classList.toggle('is-asking', on); showFooter(); } });
+
   function open(tabId) {
-    const tab = TABS.find((t) => t.id === tabId);
-    rows = tab.keys.map(row);
-    list.replaceChildren(...(tabId === 'graphics' ? [fullscreenRow()] : []), ...rows.map((r) => r.el), resetRow());
+    tab = tabId;
+    rows = TABS.find((t) => t.id === tabId).keys.map(row);
+    list.replaceChildren(...(tabId === 'graphics' ? [fullscreenRow()] : []), ...rows.map((r) => r.el), ...(tabId === 'buttons' ? buttons.build() : [resetRow()]));
     list.scrollTop = 0;
-    help.textContent = '';
+    say(false);
+    showFooter();
     requestAnimationFrame(hintMore);
   }
   open('graphics');
+  showApply();
   const tabs = tabBar(ui, { name: 'tab', value: 'graphics', options: TABS, onchange: (id) => {
     open(id);
-    ui.nav.focus(ui.nav.byKey(rows[0].key), { silent: true });
+    ui.nav.focus(ui.nav.byKey(rows[0]?.key ?? 'bind-backflip'), { silent: true });
   } });
 
+  const el = h('section.screen.scr-settings', null,
+    h('div.sheet.sheet-wide', null,
+      h('h2.head', null, 'Settings'),
+      tabs.el,
+      list, help, foot),
+    layer);
+  // While it waits for a button, a click anywhere means "never mind".
+  el.addEventListener('click', (e) => { if (buttons.listening) { e.stopPropagation(); buttons.cancel(); } }, true);
+
   return {
-    el: h('section.screen.scr-settings', null,
-      h('div.sheet.sheet-wide', null,
-        h('h2.head', null, 'Settings'),
-        tabs.el,
-        list, help,
-        footer({ action: 'adjust', label: 'Change' }, { action: 'back', label: 'Back', onclick: () => ui.back() }))),
+    el,
     start: 'preset',
-    tab: tabs.step,
+    tab: (dir) => { if (!question && !buttons.listening) tabs.step(dir); },
+    apply,
+    captured: buttons.captured,
+    back: () => { if (buttons.listening) buttons.cancel(); else if (question) unask(); else if (save.unsaved.length) ask(); else ui.goBack(); },
+    // Leaving any other way than through the question keeps nothing.
+    leave: () => { buttons.stop(); clearTimeout(savedTimer); undo(); },
     fullscreen: () => showFullscreen(),
   };
 }

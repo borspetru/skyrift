@@ -1,6 +1,7 @@
 import { COURSE_IDS, MODES } from '../core/constants.js';
 import { DEFAULT_STYLE, SUITS, TRAILS, TIERS, UNLOCKABLE_IDS, medalRank, ruleFor } from './catalog.js';
-import { PRESETS, PRESET_KEYS, SETTINGS_SCHEMA, cleanSetting, defaultSettings } from './settingsSchema.js';
+import { cleanName } from '../net/protocol.js';
+import { PRESETS, PRESET_KEYS, SETTINGS_SCHEMA, cleanSetting, defaultSettings, sameSetting } from './settingsSchema.js';
 import { decodeGhost, encodeGhost } from './ghostCodec.js';
 
 const VERSION = 1;
@@ -56,6 +57,8 @@ export class SaveStore {
   #store;
   #inMemory;
   #data;
+  /** The confirmed settings. `#data.settings` may be ahead of them while the player tries things out. */
+  #kept;
   #previous = new Map();
 
   constructor(storage) {
@@ -65,6 +68,7 @@ export class SaveStore {
     this.persistent = persistent;
     this.#inMemory = !persistent;
     this.#data = this.#load();
+    this.#kept = { ...this.#data.settings };
   }
 
   #load() {
@@ -103,6 +107,7 @@ export class SaveStore {
         trail: cleanId(src.style?.trail, TRAILS, DEFAULT_STYLE.trail),
       },
       tutorialDone: src.tutorialDone === true,
+      name: typeof src.name === 'string' ? cleanName(src.name, '') : '',
       last: {
         courseId: COURSE_IDS.includes(src.last?.courseId) ? src.last.courseId : COURSE_IDS[0],
         mode: MODES.includes(src.last?.mode) ? src.last.mode : 'time',
@@ -123,7 +128,7 @@ export class SaveStore {
 
   // Progress matters more than ghosts: if storage is full, ghosts are dropped to make room.
   #write() {
-    const text = JSON.stringify(this.#data);
+    const text = JSON.stringify({ ...this.#data, settings: this.#kept });
     try { this.#store.setItem(KEY, text); this.persistent = !this.#inMemory; return; } catch { /* full */ }
     this.#removeGhosts();
     try { this.#store.setItem(KEY, text); this.persistent = true; } catch { this.persistent = false; }
@@ -131,25 +136,51 @@ export class SaveStore {
 
   // ---- settings ----
 
-  /** Live object: read it freely, change it only with setSetting. */
+  /** Live object: read it freely, change it only with the methods below. */
   get settings() { return this.#data.settings; }
 
-  /** Stores a setting. A preset sets its whole group; changing one of that group by hand makes it 'custom'. */
-  setSetting(key, value) {
+  /**
+   * Changes a setting for now, without saving it: keepSettings() or undoSettings() decides later.
+   * A preset sets its whole group; changing one of that group by hand makes it 'custom'.
+   */
+  previewSetting(key, value) {
     const s = this.#data.settings;
     if (!(key in SETTINGS_SCHEMA)) return false;
     const next = cleanSetting(key, value, s[key]);
-    if (next === s[key]) return false;
+    if (sameSetting(next, s[key])) return false;
     s[key] = next;
     if (key === 'preset') Object.assign(s, PRESETS[next]);
     else if (PRESET_KEYS.includes(key)) s.preset = 'custom';
-    this.#write();
     return true;
   }
 
-  resetSettings() {
-    Object.assign(this.#data.settings, defaultSettings());
+  previewDefaults() { Object.assign(this.#data.settings, defaultSettings()); }
+
+  /** Names of the settings that differ from the saved ones. */
+  get unsaved() { return Object.keys(SETTINGS_SCHEMA).filter((k) => !sameSetting(this.#data.settings[k], this.#kept[k])); }
+
+  keepSettings() {
+    this.#kept = { ...this.#data.settings };
     this.#write();
+  }
+
+  /** @returns {string[]} the names of the settings that went back */
+  undoSettings() {
+    const changed = this.unsaved;
+    Object.assign(this.#data.settings, this.#kept);
+    return changed;
+  }
+
+  /** Changes a setting and saves it straight away. */
+  setSetting(key, value) {
+    const changed = this.previewSetting(key, value);
+    if (changed) this.keepSettings();
+    return changed;
+  }
+
+  resetSettings() {
+    this.previewDefaults();
+    this.keepSettings();
   }
 
   // ---- runs ----
@@ -238,6 +269,13 @@ export class SaveStore {
     this.#write();
     return this.style;
   }
+
+  /** What friends see in an online room. Until one is chosen it is a made-up one, kept so that it stays the same. */
+  get playerName() {
+    if (!this.#data.name) this.playerName = `Pilot ${10 + Math.floor(Math.random() * 90)}`;
+    return this.#data.name;
+  }
+  set playerName(name) { this.#data.name = cleanName(name, this.#data.name); this.#write(); }
 
   get tutorialDone() { return this.#data.tutorialDone; }
   set tutorialDone(done) { this.#data.tutorialDone = done === true; this.#write(); }

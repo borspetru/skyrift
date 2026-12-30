@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { readHdr } from './hdr.js';
+import { breathe } from './slices.js';
+import { Uploader } from './upload.js';
 
 // The dev server lists public/ only at startup, so in development files are read from their real path: newly built
 // assets then work without a restart. Production builds use the normal public URL.
@@ -28,6 +30,7 @@ export class AssetManager {
 
   constructor({ renderer = null } = {}) {
     this.renderer = renderer;
+    this.uploader = renderer?.initTexture ? new Uploader(renderer) : null;
     this.anisotropy = Math.min(8, renderer?.capabilities.getMaxAnisotropy() ?? 8);
     /** Estimated GPU memory of everything loaded: textures with mipmaps, skies and geometry. */
     this.stats = { gpuBytes: 0 };
@@ -131,6 +134,7 @@ export class AssetManager {
       this.#materials(info, tex),
     ]);
     const gltf = await this.#gltf.parseAsync(buf, '');
+    await breathe(); // models arrive in bunches; unpack them one at a time
     const lods = info.lodDistances.map((distance) => ({ distance, parts: [] }));
     gltf.scene.updateMatrixWorld(true);
     gltf.scene.traverse((o) => {
@@ -194,14 +198,15 @@ export class AssetManager {
       fetchRetry(BASE + info.file, (n) => report(info.file, n)),
       tex(info.background[background] ?? info.background['4k'], { srgb: true, equirect: true }),
     ]);
-    const d = new HDRLoader().parse(buf);
-    const env = new THREE.DataTexture(d.data, d.width, d.height, THREE.RGBAFormat, d.type);
+    const d = await readHdr(buf);
+    const env = new THREE.DataTexture(d.data, d.width, d.height, THREE.RGBAFormat, THREE.HalfFloatType);
     env.mapping = THREE.EquirectangularReflectionMapping;
     env.colorSpace = THREE.LinearSRGBColorSpace;
     env.minFilter = env.magFilter = THREE.LinearFilter;
-    env.wrapS = THREE.RepeatWrapping; env.flipY = true; env.generateMipmaps = false; env.needsUpdate = true;
+    env.wrapS = THREE.RepeatWrapping; env.flipY = false; env.generateMipmaps = false; env.needsUpdate = true;
     env.userData = { sun: info.sun, bgScale: info.bgScale, ambientUp: info.ambientUp, ambientDown: info.ambientDown };
     this.stats.gpuBytes += d.width * d.height * 8;
+    await this.uploader?.upload(env);
     return { value: { env, background: bg, info }, dispose: () => { env.dispose(); this.stats.gpuBytes -= d.width * d.height * 8; } };
   }
 
@@ -230,7 +235,7 @@ export class AssetManager {
       e.promise = this.#limit(async () => {
         const t = await this.#decode(file, o, report);
         e.bytes = t.image.width * t.image.height * (o.equirect ? 4 : 16 / 3);
-        if (this.renderer?.initTexture) { if (!o.equirect) this.#freeAfterUpload(t, file, o); this.renderer.initTexture(t); await new Promise((r) => setTimeout(r)); }
+        if (this.uploader) { if (!o.equirect) this.#freeAfterUpload(t, file, o); await this.uploader.upload(t); }
         return t;
       }).then((t) => {
         e.texture = t;

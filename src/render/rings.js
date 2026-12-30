@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LAYER, SK_COMMON, toColor, nextRing } from './globals.js';
+import { LAYER, SK_COMMON, SK_DEPTH, toColor, nextRing, pilotAt } from './globals.js';
 import { FX_BLEND } from './particles.js';
 
 const core = new THREE.TorusGeometry(1, 1, 12, 96); // inflated in the shader: normal = tube direction
@@ -35,7 +35,18 @@ void main() {
 }`;
 const coreFrag = /* glsl */`
 ${SK_COMMON}${RING_GLSL}
-uniform float uGhost;
+#ifdef GHOST
+${SK_DEPTH}
+uniform vec4 uPilotAt;
+// The faint outline shows through walls, but never through the pilot: is the surface in front of it the pilot's?
+bool onPilot() {
+  vec2 uv = gl_FragCoord.xy / skRes, e = 1.5 / skRes;
+  float z = min(skSceneDepth(uv), min(min(skSceneDepth(uv + e), skSceneDepth(uv - e)), min(skSceneDepth(uv + vec2(e.x, -e.y)), skSceneDepth(uv + vec2(-e.x, e.y)))));
+  vec3 ray = vW - cameraPosition;
+  ray /= -dot(ray, vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z));
+  return distance(cameraPosition + ray * z, uPilotAt.xyz) < uPilotAt.w;
+}
+#endif
 void main() {
   vec3 V = normalize(cameraPosition - vW);
   float nv = clamp(dot(normalize(vN), V), 0.0, 1.0);
@@ -53,8 +64,12 @@ void main() {
   float fog = skFogAmount(cameraPosition, -V, vDist) * mix(0.55, 0.18, next);
   c = mix(c, skFogTint(-V), fog);
   float a = 1.0 - uRing.w;
-  if (uGhost > 0.5) { a *= next * (0.10 + 0.22 * smoothstep(0.35, 0.65, abs(fract(seg * 24.0 - skTime * 0.6) - 0.5) * 2.0)); gl_FragColor = vec4(uHot * 1.3 * a, a * 0.35); return; }
+  #ifdef GHOST
+  if (onPilot()) discard;
+  a *= next * (0.10 + 0.22 * smoothstep(0.35, 0.65, abs(fract(seg * 24.0 - skTime * 0.6) - 0.5) * 2.0)); gl_FragColor = vec4(uHot * 1.3 * a, a * 0.35);
+  #else
   gl_FragColor = vec4(c * a, uRing.w > 0.0 ? a : 0.25);
+  #endif
 }`;
 
 const haloVert = /* glsl */`
@@ -103,8 +118,8 @@ export function createRing(ctx, { radius = 6, type = 'normal', tube } = {}) {
     uKind: { value: type === 'finish' ? 2 : type === 'boost' ? 1 : 0 },
   };
   const mk = (name, vertexShader, fragmentShader, extra, own = {}) => new THREE.ShaderMaterial({ name, vertexShader, fragmentShader, uniforms: { ...uniforms, ...own }, fog: false, toneMapped: false, ...extra });
-  const solid = mk('ring-core', coreVert, coreFrag, { transparent: false }, { uGhost: { value: 0 } });
-  const ghost = mk('ring-xray', coreVert, coreFrag, { transparent: true, depthWrite: false, depthFunc: THREE.GreaterDepth, ...FX_BLEND }, { uGhost: { value: 1 } });
+  const solid = mk('ring-core', coreVert, coreFrag, { transparent: false });
+  const ghost = mk('ring-xray', coreVert, coreFrag, { transparent: true, depthWrite: false, depthFunc: THREE.GreaterDepth, defines: { GHOST: 1 }, ...FX_BLEND }, { uPilotAt: { value: pilotAt } });
   const halo = mk('ring-halo', haloVert, haloFrag, { transparent: true, depthWrite: false, side: THREE.DoubleSide, ...FX_BLEND });
   const group = new THREE.Group();
   group.name = `ring-${type}`;

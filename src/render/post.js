@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { N8AOPostPass } from 'n8ao';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { fsMaterial, drawFS, makeRT } from './fsq.js';
-import { G, LAYER, SK_COMMON, nextRing, toColor } from './globals.js';
+import { G, LAYER, SK_COMMON, nextRing, pilotAt, toColor } from './globals.js';
 
 const DEPTH_GLSL = /* glsl */`
 uniform vec2 skCamRange;
@@ -40,6 +40,9 @@ export class Post {
   constructor({ webgl, scene, camera, shadows, timer }) {
     Object.assign(this, { webgl, scene, camera, shadows, timer });
     this.boostBlur = 0;
+    this.slow = 0;
+    this.base = { wb: new THREE.Vector3(1, 1, 1), vignette: 0.32, saturation: 1 }; // the course's own grade
+    this.stillness = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') ?? { matches: false };
     this.opts = { ao: true, aoHalf: true, volumetrics: true, volSteps: 12, motionBlur: true, mbStrength: 0.5, mbTaps: 8, bloom: true, antialias: true };
     this.w = this.h = 0;
     this.prevVP = new THREE.Matrix4(); this.vp = new THREE.Matrix4(); this.reproj = new THREE.Matrix4();
@@ -334,7 +337,18 @@ export class Post {
     const arr = (a, d) => (Array.isArray(a) ? a : a == null ? [d, d, d] : [a, a, a]);
     u.uLift.value.fromArray(arr(g.lift, 0)); u.uGamma.value.fromArray(arr(g.gamma, 1)); u.uGain.value.fromArray(arr(g.gain, 1));
     u.uCS.value.set(g.contrast ?? 1, g.saturation ?? 1);
+    this.base.wb.copy(u.uWB.value); this.base.vignette = u.uVignette.value; this.base.saturation = u.uCS.value.y;
+    this.setSlow(this.slow);
     this.godRays = env.godRays === true ? 1 : env.godRays === false ? 0 : env.godRays ?? 0.7;
+  }
+
+  /** Slow time, 0..1: cooler, paler and darker at the edges. Only moves values the last pass uses anyway, so it costs nothing. */
+  setSlow(k) {
+    const u = this.finalMat.uniforms, { wb, vignette, saturation } = this.base;
+    this.slow = k;
+    u.uWB.value.set(wb.x * (1 - 0.24 * k), wb.y * (1 + 0.01 * k), wb.z * (1 + 0.28 * k));
+    u.uVignette.value = vignette + 0.5 * k;
+    u.uCS.value.y = saturation * (1 - 0.28 * k);
   }
 
   setOptions(o) {
@@ -410,6 +424,7 @@ export class Post {
     this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const invVP = this.aoMat.uniforms.uInvVP.value.copy(this.vp).invert();
     G.skCamRange.value.set(camera.near, camera.far);
+    if (view) pilotAt.set(view.pos.x, view.pos.y, view.pos.z, 2); else pilotAt.w = 0;
 
     // 1. Lit world
     timer.begin('scene');
@@ -533,7 +548,7 @@ export class Post {
     f.uRush.value.z = 0;
     if (opts.motionBlur && dt > 0 && speed > 8 && view.vel) {
       this.flow.copy(view.vel).normalize().multiplyScalar(500).add(camera.position).applyMatrix4(camera.matrixWorldInverse);
-      if (this.flow.z < -50) { this.flow.applyMatrix4(camera.projectionMatrix); f.uRush.value.set(clamp01(this.flow.x * 0.5 + 0.5), clamp01(this.flow.y * 0.5 + 0.5), opts.mbStrength * (0.17 * rush + 0.05 * this.boostBlur)); }
+      if (this.flow.z < -50) { this.flow.applyMatrix4(camera.projectionMatrix); f.uRush.value.set(clamp01(this.flow.x * 0.5 + 0.5), clamp01(this.flow.y * 0.5 + 0.5), opts.mbStrength * (0.17 * rush + 0.05 * this.boostBlur + (this.stillness.matches ? 0 : 0.07 * this.slow))); }
     }
     if (view) {
       const dist = camera.position.distanceTo(view.pos);

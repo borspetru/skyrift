@@ -1,3 +1,5 @@
+import { ACTIONS, canBindKey, canBindPad, cleanBindings } from './bindings.js';
+
 /**
  * Xbox controller, keyboard and mouse, merged into one InputState plus bus events.
  *
@@ -7,6 +9,11 @@
  * - The active device only changes on deliberate input: a fresh button press, or a stick/trigger that really moved.
  * - Changing context (or losing window focus) blocks everything currently held until it is let go once, so a press
  *   never leaks from a menu into the game or back. Only the steering stick stays live, as it is not a button.
+ *
+ * What the buttons do in flight comes from `settings.bindings`. Menus, pause and the look stick are fixed.
+ * `input:capture {on}` hands the next press to the settings screen as `input:captured {device: 'pad'|'keys', input}`
+ * instead of using it: `refused: true` means it cannot be assigned (still listening), and device null that it was cancelled.
+ * `input:typing {on}` turns the keyboard into one for writing: `input:text {text}` or `{back: true}`. Arrows, Enter and Esc stay.
  */
 
 /** Standard Gamepad API mapping, as reported for Xbox controllers. */
@@ -53,24 +60,27 @@ export function shapeStick(x, y, out, dead = DEAD_ZONE, sensitivity = 1) {
   return out;
 }
 
-const KEY = {
-  left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'],
-  tuck: ['ShiftLeft', 'ShiftRight'],
-};
-const GAME_KEYS = { KeyV: 'input:camera', KeyX: 'input:respawn', KeyR: 'input:restart', Escape: 'input:pause' };
+/** These always steer as well, unless the player has given them another job. */
+const ARROWS = { left: 'ArrowLeft', right: 'ArrowRight', noseDown: 'ArrowUp', noseUp: 'ArrowDown' };
+/** Actions that happen once per press. The others are read as held: see #updateState. */
+const PRESS_EVENTS = { camera: 'input:camera', respawn: 'input:respawn', restart: 'input:restart' };
 const NAV_KEYS = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right',
 };
 const TAB_KEYS = { KeyQ: -1, KeyE: 1 };
-const USED_KEYS = new Set([...Object.values(KEY).flat(), ...Object.keys(GAME_KEYS), ...Object.keys(TAB_KEYS), 'Enter', 'NumpadEnter', 'Backspace', 'Space']);
+const isGameKey = (code) => code === 'Escape' || canBindKey(code);
 const isTextField = (el) => !!el && (el.isContentEditable || el.tagName === 'TEXTAREA' ||
   (el.tagName === 'INPUT' && /^(text|search|number|email|url|password|)$/.test(el.type)));
 
 export class InputManager {
   #bus; #element; #getSettings; #off = [];
   #context = 'menu';
+  #boundFrom = {}; #padOf = {}; #keysOf = {}; #padAction = new Map(); #keyAction = new Map();
+  #capturing = false;
+  #typing = false;
   #keys = new Set();
   #blockedKeys = new Set();
+  #tapped = new Set();      // pressed since the last frame: even a tap shorter than a frame is seen once
   #mouse = { x: 0, y: 0 };
   #mouseLook = { x: 0, y: 0 };
   #mouseButtons = 0;
@@ -93,7 +103,7 @@ export class InputManager {
 
   constructor({ bus, element, getSettings }) {
     this.#bus = bus; this.#element = element; this.#getSettings = getSettings;
-    this.state = { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0 };
+    this.state = { steerX: 0, steerY: 0, tuck: 0, lookX: 0, lookY: 0, backflip: false, twist: false, focus: false };
     this.device = 'keyboard';
     this.connected = false;
 
@@ -113,6 +123,8 @@ export class InputManager {
     on(document, 'pointerlockerror', () => { this.#lockWait = RELOCK_INTERVAL; });
     // Polling notices changes too; the event just makes unplugging immediate.
     on(window, 'gamepaddisconnected', () => this.#pollPad(0));
+    this.#off.push(bus.on('input:typing', ({ on: writing }) => { this.#typing = !!writing; }));
+    this.#off.push(bus.on('input:capture', ({ on: listening }) => { this.#capturing = listening && this.#context === 'menu'; }));
   }
 
   get context() { return this.#context; }
@@ -128,7 +140,7 @@ export class InputManager {
   setContext(context) {
     const changed = context !== this.#context;
     this.#context = context;
-    if (changed) this.#releaseAll();
+    if (changed) { this.#cancelCapture(); this.#releaseAll(); }
     if (context === 'game') { this.#pausedByPlayer = false; this.#requestPointer(); } else this.#releasePointer();
     this.#updateCursor();
   }
@@ -137,14 +149,49 @@ export class InputManager {
 
   update(dt) {
     this.#lockWait = Math.max(0, this.#lockWait - dt);
+    this.#readBindings();
     this.#pollPad(dt);
     this.#updateKeyboard(dt);
-    if (this.#context === 'menu') { this.#updateNav(dt); this.#clearState(); } else this.#updateState();
+    if (this.#context === 'menu') { if (!this.#capturing) this.#updateNav(dt); this.#clearState(); } else this.#updateState();
+    this.#tapped.clear();
+  }
+
+  // --- Assigned buttons -----------------------------------------------------------------------------------------
+
+  /** Looks the buttons up once per change: bindings are replaced as a whole, never edited in place. */
+  #readBindings() {
+    const { bindings } = this.#getSettings();
+    if (bindings === this.#boundFrom) return;
+    const { pad, keys } = cleanBindings(bindings);
+    this.#boundFrom = bindings;
+    this.#padOf = pad;
+    this.#padAction = new Map(Object.entries(pad).map(([id, button]) => [button, id]));
+    this.#keyAction = new Map(Object.entries(keys).map(([id, code]) => [code, id]));
+    this.#keysOf = Object.fromEntries(ACTIONS.map(({ id }) => {
+      // Both Shift keys tuck while that is on Shift, as nobody thinks of them as two buttons.
+      const extra = ARROWS[id] ?? (id === 'tuck' ? { ShiftLeft: 'ShiftRight', ShiftRight: 'ShiftLeft' }[keys.tuck] : null);
+      return [id, extra && !this.#keyAction.has(extra) ? [keys[id], extra] : [keys[id]]];
+    }));
+  }
+
+  #cancelCapture() {
+    if (!this.#capturing) return;
+    this.#capturing = false;
+    this.#bus.emit('input:captured', { device: null });
+  }
+
+  /** Passes a press on to the settings screen. The caller makes sure it does nothing else until it is let go. */
+  #captured(device, input, legal) {
+    if (legal) this.#capturing = false;
+    this.#navBlocked = true;
+    this.#navDir = null;
+    this.#bus.emit('input:captured', legal ? { device, input } : { device, input, refused: true });
   }
 
   #clearState() {
     const s = this.state;
     s.steerX = 0; s.steerY = 0; s.tuck = 0; s.lookX = 0; s.lookY = 0;
+    s.backflip = false; s.twist = false; s.focus = false;
   }
 
   #updateState() {
@@ -156,16 +203,22 @@ export class InputManager {
       shapeStick(axes[2] || 0, axes[3] || 0, this.#look, LOOK_DEAD_ZONE);
       s.steerX = this.#stick.x; s.steerY = this.#stick.y * invert;
       s.lookX = this.#look.x; s.lookY = -this.#look.y;
-      const lt = this.#blocked[PAD.LT] ? 0 : valueOf(buttons[PAD.LT]);
-      s.tuck = clamp((lt - TRIGGER_DEAD_ZONE) / (0.95 - TRIGGER_DEAD_ZONE), 0, 1);
+      const { tuck, backflip, twist, focus } = this.#padOf;
+      if (tuck === PAD.LT || tuck === PAD.RT) {
+        const pull = this.#blocked[tuck] ? 0 : valueOf(buttons[tuck]);
+        s.tuck = clamp((pull - TRIGGER_DEAD_ZONE) / (0.95 - TRIGGER_DEAD_ZONE), 0, 1);
+      } else s.tuck = this.#down(tuck) ? 1 : 0;
+      s.backflip = this.#down(backflip); s.twist = this.#down(twist); s.focus = this.#down(focus);
     } else {
       const mouse = settings.mouseSteer !== false && this.#locked;
       s.steerX = clamp(this.#keySteer.x + (mouse ? this.#mouse.x : 0), -1, 1);
       s.steerY = clamp(this.#keySteer.y + (mouse ? this.#mouse.y : 0), -1, 1) * invert;
       s.lookX = this.#mouseLook.x; s.lookY = -this.#mouseLook.y;
       s.tuck = this.#keyTuck;
+      const { backflip, twist, focus } = this.#keysOf;
+      s.backflip = this.#anyKey(backflip); s.twist = this.#anyKey(twist); s.focus = this.#anyKey(focus);
     }
-    // Swapped: wings stay folded for speed, and holding LT or Shift opens them to turn.
+    // Swapped: wings stay folded for speed, and holding the tuck button opens them to turn.
     if (settings.ltMode === 'turn') s.tuck = 1 - s.tuck;
   }
 
@@ -239,6 +292,7 @@ export class InputManager {
     this.#padIndex = -1;
     this.#held.fill(0);
     this.#navDir = null;
+    this.#cancelCapture();
     const wasPlaying = this.device === 'xbox' && this.#context === 'game';
     this.device = 'keyboard';
     this.#clearState();
@@ -248,13 +302,16 @@ export class InputManager {
   }
 
   #pressed(button) {
-    if (this.#context === 'game') {
-      if (button === PAD.Y) this.#bus.emit('input:camera');
-      else if (button === PAD.X) this.#bus.emit('input:respawn');
-      else if (button === PAD.VIEW) this.#bus.emit('input:restart');
-      else if (button === PAD.MENU) this.#pause();
+    if (this.#capturing) {
+      this.#blocked[button] = 1;
+      if (button === PAD.MENU) this.#cancelCapture(); else this.#captured('pad', button, canBindPad(button));
+    } else if (this.#context === 'game') {
+      const event = PRESS_EVENTS[this.#padAction.get(button)];
+      if (button === PAD.MENU) this.#pause();
+      else if (event) this.#bus.emit(event);
     } else if (button === PAD.A) this.#bus.emit('ui:confirm');
     else if (button === PAD.B) this.#bus.emit('ui:back');
+    else if (button === PAD.X) this.#bus.emit('ui:apply');
     else if (button === PAD.LB || button === PAD.RB) this.#bus.emit('ui:tab', { dir: button === PAD.LB ? -1 : 1 });
     // The Menu button also closes the pause screen it opened.
     else if (button === PAD.MENU && this.#pausedByPlayer) this.#bus.emit('ui:back');
@@ -301,17 +358,20 @@ export class InputManager {
         return y > 0 ? 'down' : 'up';
       }
     }
-    for (const code in NAV_KEYS) if (this.#keys.has(code) && !this.#blockedKeys.has(code)) return NAV_KEYS[code];
+    for (const code in NAV_KEYS) if ((!this.#typing || code.startsWith('Arrow')) && this.#keys.has(code) && !this.#blockedKeys.has(code)) return NAV_KEYS[code];
     return null;
+  }
+
+  #startNav(dir) {
+    this.#navDir = dir;
+    this.#navTime = NAV_DELAY;
+    if (dir) this.#bus.emit('ui:nav', { dir });
   }
 
   #updateNav(dt) {
     const dir = this.#navDirection();
-    if (dir !== this.#navDir) {
-      this.#navDir = dir;
-      this.#navTime = NAV_DELAY;
-      if (dir) this.#bus.emit('ui:nav', { dir });
-    } else if (dir) {
+    if (dir !== this.#navDir) this.#startNav(dir);
+    else if (dir) {
       this.#navTime -= dt;
       if (this.#navTime <= 0) {
         this.#navTime = Math.max(this.#navTime + NAV_REPEAT, 0);
@@ -323,7 +383,7 @@ export class InputManager {
   // --- Keyboard ---------------------------------------------------------------------------------------------------------
 
   #anyKey(codes) {
-    for (const c of codes) if (this.#keys.has(c) && !this.#blockedKeys.has(c)) return true;
+    for (const c of codes) if (this.#tapped.has(c) || (this.#keys.has(c) && !this.#blockedKeys.has(c))) return true;
     return false;
   }
 
@@ -333,11 +393,12 @@ export class InputManager {
       const next = from + (to - from) * (1 - Math.exp(-k * dt));
       return Math.abs(next - to) < 0.004 ? to : next;
     };
-    const tx = (this.#anyKey(KEY.right) ? 1 : 0) - (this.#anyKey(KEY.left) ? 1 : 0);
-    const ty = (this.#anyKey(KEY.down) ? 1 : 0) - (this.#anyKey(KEY.up) ? 1 : 0);
+    const keys = this.#keysOf;
+    const tx = (this.#anyKey(keys.right) ? 1 : 0) - (this.#anyKey(keys.left) ? 1 : 0);
+    const ty = (this.#anyKey(keys.noseUp) ? 1 : 0) - (this.#anyKey(keys.noseDown) ? 1 : 0);
     this.#keySteer.x = ramp(this.#keySteer.x, tx);
     this.#keySteer.y = ramp(this.#keySteer.y, ty);
-    this.#keyTuck = ramp(this.#keyTuck, this.#anyKey(KEY.tuck) ? 1 : 0);
+    this.#keyTuck = ramp(this.#keyTuck, this.#anyKey(keys.tuck) ? 1 : 0);
     const back = Math.exp(-MOUSE_RETURN * dt);
     this.#mouse.x *= back; this.#mouse.y *= back;
     if (!(this.#mouseButtons & 4)) { const f = Math.exp(-7 * dt); this.#mouseLook.x *= f; this.#mouseLook.y *= f; }
@@ -346,20 +407,32 @@ export class InputManager {
 
   #keyDown(e) {
     if (isTextField(e.target)) return;
-    if (USED_KEYS.has(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey) e.preventDefault();
+    if (isGameKey(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey) e.preventDefault();
     if (e.repeat || this.#keys.has(e.code)) return;
     this.#keys.add(e.code);
+    if (this.#capturing) {
+      this.#blockedKeys.add(e.code);
+      this.#setDevice('keyboard');
+      if (e.code === 'Escape') this.#cancelCapture(); else this.#captured('keys', e.code, canBindKey(e.code) && !e.ctrlKey && !e.altKey && !e.metaKey);
+      return;
+    }
     if (e.ctrlKey || e.altKey || e.metaKey) { this.#blockedKeys.add(e.code); return; }
     if (e.code === 'Escape' && this.#ignoreEscape) return;
     this.#setDevice('keyboard');
     if (this.#context === 'game') {
-      const event = GAME_KEYS[e.code];
-      if (event === 'input:pause') this.#pause();
+      this.#tapped.add(e.code);
+      this.#readBindings();
+      const event = PRESS_EVENTS[this.#keyAction.get(e.code)];
+      if (e.code === 'Escape') this.#pause();
       else if (event) this.#bus.emit(event);
       // Chrome needs a fresh key press or click before it allows mouse capture again.
       else if (!this.#locked && this.#lockWait === 0) this.#requestPointer();
-    } else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') this.#bus.emit('ui:confirm');
+    } else if (this.#typing && e.code === 'Backspace') this.#bus.emit('input:text', { back: true });
+    else if (this.#typing && e.key?.length === 1) this.#bus.emit('input:text', { text: e.key });
+    else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') this.#bus.emit('ui:confirm');
     else if (e.code === 'Escape' || e.code === 'Backspace') this.#bus.emit('ui:back');
+    else if (e.code === 'KeyF') this.#bus.emit('ui:apply');
+    else if (NAV_KEYS[e.code]) this.#startNav(NAV_KEYS[e.code]); // at once, so quick taps count even when a frame takes long
     else if (TAB_KEYS[e.code]) this.#bus.emit('ui:tab', { dir: TAB_KEYS[e.code] });
   }
 
@@ -472,6 +545,7 @@ export class InputManager {
   }
 
   #releaseAll() {
+    this.#tapped.clear();
     for (const k of this.#keys) this.#blockedKeys.add(k);
     this.#blocked.set(this.#held);
     this.#navBlocked = true;
@@ -483,6 +557,7 @@ export class InputManager {
   }
 
   #blur() {
+    this.#cancelCapture();
     this.#releaseAll();
     // Key-up events are lost while another window has focus.
     this.#keys.clear();

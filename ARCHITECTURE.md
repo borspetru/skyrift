@@ -22,6 +22,7 @@ Everything is original. No Minecraft (or any other game's) names, art, sounds or
 | Courses | `src/courses/*`, `src/modes/*`, `tests/course*`, `tests/autopilot*` |
 | Render | `src/render/*`, `tests/render*` |
 | Assets | `src/assets/*`, `public/assets/*`, `tools/assets*`, `CREDITS.md` |
+| Online | `src/net/*`, `src/ui/screens/online.js`, `tests/net*` |
 | UI | `src/ui/*`, `src/audio/*`, `src/save/*`, `tests/ui*` |
 
 ## Core
@@ -36,8 +37,9 @@ Frame order in `Game`:
 5. `audio.update(dt, view)`, `ui.update(hud)`, `renderer.render(dt, view)`
 
 ### InputState
-`{ steerX, steerY, tuck, lookX, lookY }`. steerX -1..1 (+ = right). steerY -1..1 (+ = nose UP, after
-invert option). tuck 0..1 (after the `ltMode` option, which can swap what holding LT does). look -1..1.
+`{ steerX, steerY, tuck, lookX, lookY, backflip, twist, focus }` (the last three are held buttons; false or missing = not held). steerX -1..1 (+ = right). steerY -1..1 (+ = nose UP, after
+invert option). tuck 0..1 (after the `ltMode` option, which can swap what holding the tuck button does). look -1..1.
+Which button does what comes from `settings.bindings` (`src/flight/bindings.js`: actions, defaults, checks, swapping). Menu buttons are fixed.
 
 ### FlightState
 `{ pos:Vector3, vel:Vector3, quat:Quaternion, yaw, pitch, roll, speed, boost(seconds left), boosting:bool,
@@ -53,6 +55,15 @@ tuck:0..1, stalled:bool, steerX, steerY }`
 - `Pilot({ assets, materials })`: `.object3D`, `.update(dt, view)`, `.setStyle({suit, trail})`, `.setFirstPerson(bool)`,
   `.createGhost() -> { object3D, setPose(pos, quat, tuck), setVisible }`. Animated skeleton, wing fabric, wingtip trails.
   Limbs are springs (`FLEX`) pushed by the forces the pilot feels: G load, roll and turn rate, speeding up. Display only, never physics.
+
+- `pilot.setTrick(trick|null)`, `cameraRig.setTrick(trick|null)` with `{ id, time, duration, dir }`, every frame before their `update`. The body turns inside
+  the pilot; the flight state never does. Motions are in `src/flight/motions/`.
+
+## Tricks and slow time
+- `src/modes/Tricks.js` (`session.tricks`): when a trick is possible, how long it lasts, what it pays. Fixed steps, deterministic. Hitting something during a trick is a normal crash.
+- `src/modes/Focus.js` (`session.focus`): the slow time meter. `Game` feeds the accumulator less real time (`session.slowTime`); the steps never change, so runs, ghosts and medals stay comparable.
+- HudState: `trickReady`, `trick`, `focus` (0..1), `focusOn`. Events: `trick:start {id, dir, duration}`, `trick:land {id, points}`, `trick:cancel {id}`, `trick:denied {id}`, `focus:on`, `focus:off`, `focus:empty`.
+- `Session({ bounce: true })` glances off everything instead of crashing. Tests only: in the game every mode crashes.
 
 ## Courses and modes
 Each course is a module in `src/courses/defs/<id>.js` default-exporting a `CourseDef`:
@@ -105,6 +116,16 @@ Additions agreed after the first build:
 
 RunResult: `{ courseId, mode, time, score, medal:null|'bronze'|'silver'|'gold', best:bool, previousBest, splits:[], crashes, unlocked:[] }`
 
+## Online play
+A star: the player who opened the room is the host, everybody else has one connection to them, and the host passes everything on. Every PC flies only its own player; nothing is simulated for others and players cannot collide, so runs stay deterministic.
+- `src/net/protocol.js`: limits, cleaning of everything that arrives (never trust it), the 46-byte pose, `ranking()`. Raise `PROTOCOL` when messages or courses change in a way that old versions cannot follow.
+- `src/net/PeerLink.js`: PeerJS. Two channels per friend: reliable JSON for the room, unordered and lossy for poses. The only file that knows the outside services (0.peerjs.com and Google's STUN server); it loads when a room is opened.
+- `src/net/Room.js`: who is there and what stage the room is in (lobby, loading, racing). Knows nothing about the network or the game; tested with made-up links.
+- `src/net/Remotes.js`: draws friends 0.12 s in the past, between the poses that arrived. Bodies are reused.
+- `src/net/Online.js` (`game.online`): joins the room and the game. During a round the pause menu does not stop the simulation, and slow time and restarts are off (`session.online`).
+- Events: `cmd:online {host|join|cancel|leave}`, `net:room`, `net:launch {round, courseId, mode}`, `net:go {round, wait}`, `net:lobby`, `net:joined {name}`, `net:left {name}`, `net:closed {why}`, `input:typing {on}`, `input:text {text|back}`.
+- `node tests/net-play.mjs`: two real games through the real server. `node tests/net-load.mjs [course]`: frame times with five friends.
+
 ## Render
 - `Renderer({ canvas, getSettings, bus })`: `.scene`, `.camera`, `.materials`, `.fx`, `.setCourse(course|null)`,
   `.render(dt, view)`, `.applySettings()`, `.resize()`, `.stats` `{fps, frameMs, renderScale, calls, triangles}`, `.warmUp() -> Promise` (compile shaders).
@@ -132,7 +153,8 @@ RunResult: `{ courseId, mode, time, score, medal:null|'bronze'|'silver'|'gold', 
 A course unlocks with a bronze medal or better, in either mode, on the previous one.
 
 Settings: `{ preset:'low'|'medium'|'high'|'ultra'|'custom', shadows:0..3, ao, reflections, volumetrics, motionBlur, motionBlurStrength:0..1, bloom, sss, particles:0..2,
-antialias, autoResolution, maxRenderScale, sensitivity, invertY, rumble:0..1, mouseSteer, cameraShake, master, music, sfx, showFps }`
+antialias, autoResolution, maxRenderScale, sensitivity, invertY, rumble:0..1, mouseSteer, cameraShake, master, music, sfx, showFps, bindings }`
+The settings screen uses `previewSetting`, `keepSettings` and `undoSettings`: a change shows at once but is saved only when confirmed.
 
 ## Testing
 - `node tools/browser.mjs` helpers: `launch({exclusive})`, `openPage(browser, url)`. Uses installed Chrome on the real GPU. Launches queue on a
@@ -143,4 +165,4 @@ antialias, autoResolution, maxRenderScale, sensitivity, invertY, rumble:0..1, mo
 - C: is almost full. Write nothing there: temp files go in `D:/Code/skyrift/.cache/tmp` (set TMP and TEMP).
 
 ## Launcher
-`tools/serve.mjs` opens the game with its own browser profile in `save-data/` (saves live there). Without that, Chrome ignores `--force_high_performance_gpu` when it is already open, and laptops with two graphics chips run the game on the slow one. `play.bat` does not rebuild an existing `dist`: run `npm run build` after changing the source.
+`tools/serve.mjs` opens the game with its own browser profile in `save-data/` (saves live there). Without that, Chrome ignores `--force_high_performance_gpu` when it is already open, and laptops with two graphics chips run the game on the slow one. `play.bat` asks `tools/fresh.mjs` whether `src` is newer than `dist` and rebuilds when it is; if that fails, the old build starts.

@@ -27,6 +27,12 @@ const shots = {
   'crash-chase': { speed: 60, seconds: 0.5, crash: 0.5 },
   'crash-back': { speed: 60, seconds: 0.5, crash: 0.8, after: 0.15, orbit: { from: [1.6, 1.4, 3] } },
   'crash-over': { speed: 60, seconds: 0.5, crash: 0.8, after: 0.7, orbit: { from: [1.6, 1.4, 3] } },
+  'flip-set': { speed: 55, pitch: 0.45, seconds: 0.5, trick: 'backflip', at: 0.2, control: { steerY: 0.6 }, orbit: { from: [3.6, 0.3, 0] } },
+  'flip-tuck': { speed: 55, pitch: 0.45, seconds: 0.5, trick: 'backflip', at: 0.55, control: { steerY: 0.6 }, orbit: { from: [3, 0.3, 0] } },
+  'flip-open': { speed: 55, pitch: 0.45, seconds: 0.5, trick: 'backflip', at: 0.85, control: { steerY: 0.6 }, orbit: { from: [3.6, 0.3, 0] } },
+  'twist-thin': { speed: 50, seconds: 0.6, trick: 'twist', at: 0.36, control: { steerX: 1 }, orbit: { from: [-2.6, 0.8, -1.4] } },
+  'flip-chase': { speed: 55, pitch: 0.45, seconds: 0.5, trick: 'backflip', at: 0.6, control: { steerY: 0.6 } },
+  'flip-first': { speed: 55, pitch: 0.45, seconds: 0.5, trick: 'backflip', at: 0.5, control: { steerY: 0.6 }, first: true },
   ghost: { seconds: 1, ghost: true },
 };
 const browser = await launch({ width: 1280, height: 720 });
@@ -42,7 +48,9 @@ try {
       sim.orbit = o.orbit ?? null;
       sim.ghost.setVisible(!!o.ghost);
       sim.pilot.setCrashed(false);
+      sim.cancelTrick();
       sim.run(o.seconds, o.control ?? null);
+      if (o.trick) { sim.trick(o.trick); sim.run(o.at, o.control ?? null, 120); }
       if (o.crash) sim.crash(o.crash);
       if (o.after) { sim.respawn({ speed: 45 }); sim.run(o.after); }
       if (o.ghost) {

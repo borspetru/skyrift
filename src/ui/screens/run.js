@@ -4,7 +4,7 @@ import { figure, medal, MEDAL_NAMES, poster } from '../art.js';
 import { SUITS } from '../../save/catalog.js';
 import { courseInfo, describeUnlock, MODE_INFO, unlockText } from '../courseInfo.js';
 import { footer, logo, menuItem } from './parts.js';
-import { targets } from './courses.js';
+import { courses, targets } from './courses.js';
 
 const TIPS = [
   'Speed is height you have already spent. Dive early, climb late.',
@@ -14,12 +14,25 @@ const TIPS = [
   'Your ghost shows your best run. Beat it at the corners, not on the straights.',
   'Stalling? Point your nose down for a second and let the speed come back.',
   'Any medal opens the next course, in Time Attack or Score Attack.',
+  'Climb steeply for a backflip, turn hard for a twist. Landing one gives you a push.',
+  'Slow time is made for tight gaps. Tricks fill it fastest.',
   'Practice mode has no clock. Use it to look for shortcuts.',
 ];
 
+/**
+ * The course screen, almost invisible. The first time its posters are drawn the graphics card needs about 0.3 s to prepare,
+ * which used to freeze the picture when Play was pressed. While the game starts nobody notices.
+ */
+function rehearsal(ui) {
+  const { el } = courses(ui);
+  el.querySelector('.card').classList.add('is-focus');
+  for (const e of el.querySelectorAll('[data-focus]')) e.removeAttribute('data-focus');
+  return h('div.rehearsal', { 'aria-hidden': 'true' }, el);
+}
+
 export function loading(ui, data) {
   const id = data.courseId;
-  const fill = h('span.fill'), wing = h('span.load-wing', { html: figure(SUITS.find((s) => s.id === ui.save.style.suitId), ui.save.style.trail) });
+  const fill = h('span.fill'), wing = h('span.load-wing', null, h('span', { html: figure(SUITS.find((s) => s.id === ui.save.style.suitId), ui.save.style.trail) }));
   const pct = h('b', null, '0%'), label = h('span'), tip = h('p.tip-line');
   let i = Math.floor(performance.now()) % TIPS.length;
   tip.textContent = TIPS[i];
@@ -32,11 +45,12 @@ export function loading(ui, data) {
         id ? h('p.load-mode', null, MODE_INFO[data.mode]?.name ?? '') : null,
         tip,
         h('div.load-bar', { role: 'progressbar', 'aria-label': 'Loading' }, h('span.rail', null, fill), wing),
-        h('div.load-info', null, label, pct))),
+        h('div.load-info', null, label, pct)),
+      id ? null : rehearsal(ui)),
     progress(p, text) {
       const k = Math.max(0, Math.min(1, p || 0));
       fill.style.transform = `scaleX(${k})`;
-      wing.style.left = `${k * 100}%`;
+      wing.style.transform = `translateX(${k * 100}%)`; // like the bar: keeps moving while the page is busy
       pct.textContent = `${Math.round(k * 100)}%`;
       if (text) label.textContent = text;
     },
@@ -45,20 +59,23 @@ export function loading(ui, data) {
 }
 
 export function pause(ui, data) {
-  const { bus } = ui;
+  const { bus, room } = ui;
   const resume = () => bus.emit('cmd:resume');
   return {
     el: h('section.screen.scr-pause', null,
       h('div.sheet', null,
-        h('h2.head', null, 'Paused'),
+        h('h2.head', null, room ? 'Menu' : 'Paused'),
+        room ? h('p.lead', null, 'Your friends fly on, and so do you.') : null,
         h('p.lead', null, data.courseId ? `${courseInfo(data.courseId).name}, ${ui.tutorialActive ? 'training run' : MODE_INFO[data.mode]?.name ?? ''}` : ''),
         h('nav.menu', null,
           menuItem(ui, { key: 'resume', label: 'Resume', main: true, onconfirm: resume }),
           ui.tutorialActive ? menuItem(ui, { key: 'skip', label: 'Skip the training', onconfirm: () => { bus.emit('tutorial:skip'); resume(); } }) : null,
-          menuItem(ui, { key: 'restart', label: 'Restart the run', onconfirm: () => bus.emit('cmd:retry') }),
+          room ? null : menuItem(ui, { key: 'restart', label: 'Restart the run', onconfirm: () => bus.emit('cmd:retry') }),
           menuItem(ui, { key: 'respawn', label: 'Back to checkpoint', onconfirm: () => { resume(); bus.emit('input:respawn'); } }),
           menuItem(ui, { key: 'settings', label: 'Settings', onconfirm: () => ui.open('settings') }),
-          menuItem(ui, { key: 'quit', label: 'Quit to the title', onconfirm: () => bus.emit('cmd:menu', { screen: 'title' }) })),
+          room?.host ? menuItem(ui, { key: 'round', label: 'End the round', onconfirm: () => room.toLobby() }) : null,
+          room ? menuItem(ui, { key: 'quit', label: 'Leave the room', onconfirm: () => ui.open('leaveroom') })
+            : menuItem(ui, { key: 'quit', label: 'Quit to the title', onconfirm: () => bus.emit('cmd:menu', { screen: 'title' }) })),
         h('div.grow'),
         footer({ action: 'confirm', label: 'Choose' }, { action: 'back', label: 'Resume', onclick: () => ui.back() }))),
     start: 'resume',
@@ -93,7 +110,7 @@ function splitChart(splits, old) {
 /** The extra numbers a run may carry. */
 function stats(r) {
   const list = [
-    [r.crashes, 'Crashes'], [r.nearMisses, 'Near misses'], [r.mode === 'score' ? r.maxCombo : null, 'Best combo', (v) => `\u00d7${v}`],
+    [r.crashes, 'Crashes'], [r.nearMisses, 'Near misses'], [r.tricks || null, 'Tricks'], [r.mode === 'score' ? r.maxCombo : null, 'Best combo', (v) => `\u00d7${v}`],
     [r.topSpeed, 'Top speed', (v) => `${Math.round(v * 3.6)} km/h`], [r.ringsMissed || null, 'Rings missed'],
   ].filter(([v]) => Number.isFinite(v));
   return list.length ? h('div.stats', null, list.map(([v, label, format = String]) => h('span', null, h('b', null, format(v)), label))) : null;

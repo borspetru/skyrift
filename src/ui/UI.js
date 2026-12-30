@@ -1,6 +1,6 @@
 import './ui.css';
 import { h, reducedMotion } from './dom.js';
-import { glyph } from './glyphs.js';
+import { glyph, setBindings } from './glyphs.js';
 import { FocusNav, focusable } from './FocusNav.js';
 import { Fullscreen } from './Fullscreen.js';
 import { Hud } from './Hud.js';
@@ -11,12 +11,13 @@ import { customise } from './screens/customise.js';
 import { settings } from './screens/settings.js';
 import { credits, error, howto } from './screens/info.js';
 import { loading, pause, results } from './screens/run.js';
+import { connecting, keypad, leaveroom, lobby, online, roundup } from './screens/online.js';
 
 /**
  * A screen is a function (ui, data) returning
- * { el, start: key to focus, back?(), leave?(), tab?(dir), progress?(p, label), fullscreen?(on), guard?: seconds to ignore input }.
+ * { el, start: key to focus, back?(), leave?(), tab?(dir), apply?(), captured?(press), progress?(p, label), fullscreen?(on), guard?: seconds to ignore input }.
  */
-const SCREENS = { title, welcome, quit, closed, courses, customise, settings, howto, credits, loading, pause, results, error };
+const SCREENS = { title, welcome, quit, closed, courses, customise, settings, howto, credits, loading, pause, results, error, online, keypad, connecting, lobby, leaveroom, roundup };
 /** Where Back goes when the screen was opened directly by the game. */
 const PARENT = { welcome: 'title', quit: 'title', closed: 'title', courses: 'title', customise: 'title', settings: 'title', howto: 'title', credits: 'title' };
 const TOAST_MS = 3200;
@@ -32,9 +33,12 @@ export class UI {
     this.memory = new Map();
     this.device = 'keyboard';
     this.runState = null;
+    /** The online room (net/Room.js) this player is in, or null. Set by the game. */
+    this.room = null;
     this.tutorialActive = false;
     this.guardUntil = 0;
 
+    setBindings(save.settings.bindings);
     this.sound = this.sound.bind(this);
     this.nav = new FocusNav({ sound: this.sound });
     this.fullscreen = new Fullscreen((on) => this.screen?.fullscreen?.(on));
@@ -60,6 +64,9 @@ export class UI {
     bus.on('ui:confirm', () => { if (ready()) this.#confirm(); });
     bus.on('ui:tab', ({ dir }) => { if (ready() && !this.noticeOpen) this.screen?.tab?.(dir); });
     bus.on('ui:back', () => { if (ready() && !this.fullscreen.takesEscape) this.back(); });
+    bus.on('ui:apply', () => { if (ready() && !this.noticeOpen) this.screen?.apply?.(); });
+    bus.on('input:captured', (press) => this.screen?.captured?.(press));
+    bus.on('settings:change', ({ key, value }) => { if (key === 'bindings') setBindings(value); });
     bus.on('input:device', (e) => this.#onDevice(e));
     bus.on('flight:boost', ({ on }) => this.hud.setBoosting(on));
     bus.on('audio:state', ({ blocked }) => this.audioHint.classList.toggle('is-on', !!blocked));
@@ -82,7 +89,9 @@ export class UI {
   /** Swaps the screen without adding a Back step. */
   replace(name, data = {}) { this.#mount(name, data); }
 
-  hide() {
+  /** `reveal`: the loading screen moves out of the way instead of vanishing. */
+  hide({ reveal = false } = {}) {
+    if (reveal) this.#reveal();
     this.stack.length = 0;
     this.#unmount();
     this.current = null;
@@ -93,12 +102,41 @@ export class UI {
     this.hud.show(true);
   }
 
+  /** Lets the HUD draw behind the loading screen, which moves to a layer of its own now, because that costs the first frames otherwise. */
+  prepareReveal() {
+    if (this.current !== 'loading' || this.curtain) return;
+    const { el } = this.screen, art = el.querySelector('.load-art');
+    art.style.transform = getComputedStyle(art).transform; // stays where its slow drift has got to
+    this.curtain = h('div.curtain', { 'aria-hidden': 'true' }, el);
+    this.root.insertBefore(this.curtain, this.menu);
+    this.hud.show(true);
+  }
+
+  // Only transform and opacity, so it runs smoothly while the first seconds of a course keep the page busy.
+  #reveal() {
+    this.prepareReveal();
+    const layer = this.curtain, o = { easing: 'cubic-bezier(.5, 0, .3, 1)', fill: 'forwards' };
+    if (!layer) return;
+    this.curtain = null;
+    if (reducedMotion()) layer.animate({ opacity: [1, 0] }, { duration: 300, fill: 'forwards' });
+    else {
+      layer.querySelector('.load-panel').animate({ transform: ['none', 'translateY(105%)'] }, { duration: 480, ...o });
+      layer.querySelector('.load-art').animate({ opacity: [1, 0] }, { duration: 560, ...o });
+    }
+    setTimeout(() => layer.remove(), 600);
+  }
+
   back() {
     if (this.closeNotice()) return;
     const name = this.current;
     if (!name || name === 'title' || name === 'loading' || name === 'error') return;
     this.sound('back');
-    if (this.screen.back) { this.screen.back(); return; }
+    if (this.screen.back) this.screen.back(); else this.goBack();
+  }
+
+  /** Really leaves for the screen before, without asking the current one. */
+  goBack() {
+    const name = this.current;
     const prev = this.stack.pop() ?? { name: PARENT[name] ?? 'title', data: {} };
     this.#mount(prev.name, prev.data, true);
   }
@@ -115,6 +153,7 @@ export class UI {
     const make = SCREENS[name];
     if (!make) throw new Error(`Unknown screen "${name}"`);
     this.#unmount();
+    this.curtain?.remove(); this.curtain = null;
     this.current = name;
     this.data = data;
     this.screen = make(this, data);
